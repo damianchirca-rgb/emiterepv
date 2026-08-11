@@ -839,10 +839,21 @@
 <script>
 
 // ─── CONFIG ────────────────────────────────────────────────
-const APP_VERSION = 'v12.1';
+const APP_VERSION = 'v12.2';
 const APP_NAME    = 'Mentenanță';
 
 const CHANGELOG = [
+  {
+    version: 'v12.2',
+    data: '11.08.2026',
+    titlu: 'Fix: facturile din contractele arhivate apar în tab Facturi',
+    items: [
+      'Tab Facturi afișa "Nicio factură" după expirarea contractului — facturile erau în arhivă',
+      'Facturile din contractele arhivate sunt incluse acum, marcate cu nr. contract (arhivat)',
+      'Fix nume câmp API: _contracteArhiva (secțiunea arhivă din Contracte era mereu goală)'
+    ]
+  },
+
   {
     version: 'v12.1',
     data: '16.06.2026',
@@ -2441,6 +2452,7 @@ function openUat(id) {
   const nc=getField(u,'NoteCalendar');
   const poza=u._poza||null;
   const contracte=u._contracte||[];
+  const contracteArhiva=u._contracteArhiva||u._contracte_arhiva||[];
   const aplicatii=u._aplicatii||[];
 
   document.getElementById('drawer-title').textContent=localitate;
@@ -2465,9 +2477,11 @@ function openUat(id) {
   }
 
   // Facturi - include luna curenta din campurile principale + istorice
+  // (si din contractele arhivate, ca in desktop — facturile raman vizibile dupa expirarea contractului)
   let facturiHtml='';
-  contracte.forEach(c=>{
-    const firma = c.firma_id==='f1'?'Daily Business S.R.L.':'Daily Business Technology SRL';
+  [...contracte, ...contracteArhiva.map(c=>Object.assign({},c,{_arhivat:true}))].forEach(c=>{
+    const firma = (c.firma_id==='f1'?'Daily Business S.R.L.':'Daily Business Technology SRL')
+      + (c._arhivat?` · ${c.contract_nr||''} (arhivat)`:'');
     const toateFacturile = {};
     
     // Adauga din istorice
@@ -2534,7 +2548,6 @@ function openUat(id) {
 
   // Contracte
   let contracteHtml='';
-  const contracteArhiva = u._contracte_arhiva || [];
 
   if(contracte.length){
     contracte.forEach(c=>{
