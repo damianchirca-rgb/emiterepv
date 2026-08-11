@@ -1,0 +1,95 @@
+# Mentenanță PWA (emiterepv-web) — Context Proiect
+
+> Citit automat de Claude Code la fiecare sesiune în acest folder.
+> „Aplicația Android" a ecosistemului Emitere PV: un PWA instalat pe telefon,
+> clientul mobil/de teren. NU există proiect Android nativ (Kotlin/APK).
+
+## Ce este aplicația
+
+PWA „Mentenanță" — management primării (UAT-uri) pentru Daily Business
+Technology SRL. Servită de pe **GitHub Pages** sub calea `/emiterepv/`
+(repo public `damianchirca-rgb/emiterepv`, branch `main`). Pe telefon se
+instalează din browser („Add to Home Screen") și rulează standalone.
+
+Consumă exclusiv **backend-ul Google Apps Script** „EmiterePV — API v4"
+prin constanta `API_URL` din `index.html` (acțiuni: `uats`, `poza`,
+`drive_index`, `transcriere`, `sumar_audio`, `corespondenta`, `email_body`,
+`email_atasament`, `contracte_fisiere` etc.).
+
+## Structura repo-ului (mic, dar monolit)
+
+- `index.html` — TOATĂ aplicația (~4400 linii): CSS + HTML + un singur
+  `<script>` cu tot JS-ul. Constante cheie: `APP_VERSION`, `CHANGELOG`,
+  `API_URL`, `TAB_ORDER`. Caută cu grep înainte de a edita, citește țintit.
+- `sw.js` — service worker: network-first cu fallback pe cache; cache-uiește
+  doar fișierele aplicației (request-urile externe, inclusiv API-ul, trec
+  neinterceptate). `CACHE_NAME = 'mentenanta-vX.Y'`.
+- `manifest.json` — manifest PWA (`start_url`/`scope` = `/emiterepv/`,
+  temă `#4f46e5`, iconițe SVG `icon.svg` + `icon-maskable.svg`).
+- `tests/check.js` — teste statice (Node, fără dependențe).
+- `.github/workflows/test.yml` — CI: rulează `node tests/check.js` la fiecare
+  push pe `main`.
+
+## Reguli la modificări
+
+1. **Versionare obligatorie la orice schimbare funcțională:**
+   - incrementează `const APP_VERSION = 'vX.Y'` în `index.html`;
+   - adaugă intrarea corespunzătoare în `CHANGELOG` (testele verifică formatul
+     `version: 'vX.Y'` și că APP_VERSION apare în CHANGELOG);
+   - incrementează `CACHE_NAME` în `sw.js` la aceeași versiune — altfel
+     telefoanele rămân pe versiunea veche din cache. Utilizatorul primește
+     banner de update (`#update-banner` + mesajul `skipWaiting`).
+2. **Rulează testele local înainte de commit:**
+
+   ```powershell
+   node tests\check.js
+   ```
+
+   Verifică echilibrul acoladelor/parantezelor/backtick-urilor în JS-ul din
+   `index.html`, funcții critice definite o singură dată, prezența
+   constantelor și a elementelor de UI (`#drawer`, `#tab-audio`,
+   `#tab-corespondenta`, `#stats-view`, `#setari-view`, `#update-banner`),
+   și consistența versionării.
+3. **Nu redenumi/șterge funcțiile critice** fără a actualiza lista
+   `criticalFns` din `tests/check.js` (`openUat`, `switchTab`, `renderList`,
+   `syncData`, `toggleTheme` etc.).
+4. **Deploy = push pe `main`.** GitHub Pages servește direct repo-ul; nu
+   există build step. CI-ul pică push-ul dacă testele eșuează, dar Pages tot
+   publică — deci testele se rulează LOCAL înainte.
+5. Fără date personale sau chei în acest repo — e PUBLIC. API_URL-ul Apps
+   Script e deja public prin natura deploy-ului, dar nimic altceva.
+
+## Testare locală în browser
+
+Servește folderul static sub calea `/emiterepv/` (SW și manifestul au căi
+absolute sub acest scope), de ex.:
+
+```powershell
+npx serve . --listen 8080
+```
+
+apoi deschide `http://localhost:8080/index.html` — pentru testat UI-ul e
+suficient (SW-ul poate să nu se înregistreze în afara scope-ului `/emiterepv/`;
+pentru fluxul complet de update testează pe GitHub Pages).
+
+## Ecosistemul Emitere PV — celelalte componente
+
+1. **Aplicația desktop** — `C:\Users\damia\Emitere PV\pv_app_fixed\
+   pv_app_fixed` (Flask + React local; CLAUDE.md propriu, repo privat
+   `emiterepv-desktop`). Fluxul complet de emitere PV.
+2. **Backend Apps Script** — clonă `clasp` la
+   `C:\Users\damia\Emitere PV\emiterepv-appscript\` (CLAUDE.md propriu).
+   Modificările de API se fac ACOLO: local → `clasp push` → test → redeploy
+   pe deployment-ul EXISTENT. Dacă PWA-ul are nevoie de un endpoint nou,
+   se lucrează în ambele repo-uri.
+3. **PWA-ul acesta** — clientul mobil.
+
+## De știut
+
+- **Firme**: f1 = Daily Business S.R.L. (DLY), f2 = Daily Business
+  Technology SRL (DLYT).
+- Datele afișate (UAT-uri, contracte, audio, corespondență) vin din Google
+  Drive/Sheets prin Apps Script; PWA-ul nu are stocare proprie în afară de
+  `localStorage` (cache versiune, preferințe) și cache-ul SW.
+- Commit-uri mici, push la fiecare sesiune după commit-uri (push-ul E
+  deploy-ul).
