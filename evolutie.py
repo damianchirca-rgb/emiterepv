@@ -85,12 +85,12 @@ def generatia_urmatoare(populatie):
     descrescător după fitness (cei mai buni sunt primii)."""
     # 1. Elitism: cei mai buni indivizi sunt copiați neschimbați,
     #    ca să nu pierdem niciodată cea mai bună soluție găsită.
-    numar_elita = int(MARIME_POPULATIE * PROCENT_ELITA)
+    numar_elita = round(MARIME_POPULATIE * PROCENT_ELITA)
     noua_populatie = populatie[:numar_elita]
 
     # 2. Selecție: doar indivizii din partea de sus a clasamentului
     #    au dreptul să devină părinți.
-    numar_parinti = max(2, int(MARIME_POPULATIE * PROCENT_PARINTI))
+    numar_parinti = max(2, round(MARIME_POPULATIE * PROCENT_PARINTI))
     parinti_buni = populatie[:numar_parinti]
 
     # 3. Completăm restul populației cu copii: alegem doi părinți buni
@@ -131,11 +131,11 @@ def main():
 
         # Ne oprim când toate caracterele sunt pe poziția corectă.
         if scor == len(TINTA):
-            print(f"\nȚinta a fost atinsă după {generatie} generații.")
+            print(f"\nȚinta a fost atinsă. Generații necesare: {generatie}.")
             break
 
         if generatie >= MAX_GENERATII:
-            print(f"\nM-am oprit după {MAX_GENERATII} generații fără să ating ținta.")
+            print(f"\nM-am oprit la generația {MAX_GENERATII} fără să ating ținta.")
             break
 
         populatie = generatia_urmatoare(populatie)

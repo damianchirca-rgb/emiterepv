@@ -1,0 +1,583 @@
+<!doctype html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Evoluția unui text</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap">
+<style>
+  /* Aranjare: o singură coloană îngustă — sus cel mai bun șir (o căsuță pe caracter),
+     apoi parametrii, apoi jurnalul generațiilor. Culorile și fontul sunt cele din PWA. */
+  :root {
+    --bg: #f1f5f9;
+    --surface: #ffffff;
+    --line: #cbd5e1;
+    --fg: #0f172a;
+    --muted: #475569;
+    --accent: #4f46e5;
+    --on-accent: #ffffff;
+    --danger: #b91c1c;
+    --font-text: "DM Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", "Roboto Mono", Menlo, Consolas, monospace;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0a0f1e;
+      --surface: #111827;
+      --line: #243044;
+      --fg: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #818cf8;
+      --on-accent: #0a0f1e;
+      --danger: #fca5a5;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0a0f1e;
+    --surface: #111827;
+    --line: #243044;
+    --fg: #f1f5f9;
+    --muted: #94a3b8;
+    --accent: #818cf8;
+    --on-accent: #0a0f1e;
+    --danger: #fca5a5;
+    color-scheme: dark;
+  }
+
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font: 400 1rem/1.5 var(--font-text);
+  }
+
+  .pagina {
+    max-width: 40rem;
+    margin-inline: auto;
+    padding-block: 2rem 3rem;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    display: flex;
+    flex-direction: column;
+    gap: 1.75rem;
+  }
+
+  .antet, .specimen, .jurnal-sectiune {
+    display: flex;
+    flex-direction: column;
+    gap: 0.625rem;
+  }
+
+  h1, h2, p { margin: 0; }
+
+  h1 {
+    font-size: 1.75rem;
+    font-weight: 600;
+    line-height: 1.15;
+    letter-spacing: -0.01em;
+    text-wrap: balance;
+  }
+
+  .intro {
+    color: var(--muted);
+    max-width: 60ch;
+  }
+
+  .eticheta {
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+
+  /* Cel mai bun șir: câte o căsuță pentru fiecare caracter.
+     Numărul de coloane (--coloane) este pus din JavaScript, după lungimea țintei. */
+  .gene {
+    container-type: inline-size;
+    display: grid;
+    grid-template-columns: repeat(var(--coloane, 14), minmax(0, 2.75rem));
+    gap: 4px;
+  }
+
+  .gena {
+    aspect-ratio: 3 / 4;
+    display: grid;
+    place-items: center;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    color: var(--muted);
+    font: 500 1rem/1 var(--font-mono);
+    font-size: min(1.6rem, calc(100cqw / var(--coloane, 14) * 0.6));
+    white-space: pre;
+  }
+
+  /* Caracter aflat pe poziția corectă */
+  .gena.ok {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--on-accent);
+  }
+
+  .stare, .rezultat {
+    font-family: var(--font-mono);
+    font-size: 0.875rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .stare { color: var(--muted); }
+  .rezultat { font-weight: 600; min-height: 1.5em; }
+
+  .comenzi {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 0.875rem 0.75rem;
+    align-items: end;
+  }
+
+  .camp {
+    grid-column: span 2;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    color: var(--muted);
+  }
+  .camp-lat { grid-column: 1 / -1; }
+  .camp-jumatate { grid-column: span 3; }
+
+  input, select {
+    width: 100%;
+    min-width: 0;
+    min-height: 2.75rem;
+    padding: 0.5rem 0.65rem;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    color: var(--fg);
+    font: 400 1rem/1.3 var(--font-text);
+  }
+  #tinta { font-family: var(--font-mono); }
+
+  .comenzi button {
+    grid-column: span 3;
+    min-height: 2.75rem;
+    padding: 0.5rem 1rem;
+    background: var(--fg);
+    border: 0;
+    border-radius: 6px;
+    color: var(--bg);
+    font: 600 1rem/1.3 var(--font-text);
+    cursor: pointer;
+  }
+  .camp-jumatate[hidden] + button { grid-column: 1 / -1; }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .eroare {
+    grid-column: 1 / -1;
+    color: var(--danger);
+    font-size: 0.875rem;
+    font-weight: 500;
+  }
+
+  .jurnal {
+    max-height: 22rem;
+    overflow-y: auto;
+    padding: 0.5rem 0.75rem;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    font: 400 0.8125rem/1.6 var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .rand {
+    display: grid;
+    grid-template-columns: 5ch minmax(0, 1fr) auto;
+    column-gap: 1.5ch;
+    color: var(--muted);
+  }
+  .rand .nr { text-align: right; }
+  .rand .sir { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .rand .ok { color: var(--accent); font-weight: 600; }
+</style>
+
+</head>
+<body>
+<main class="pagina">
+  <header class="antet">
+    <h1>Evoluția unui text</h1>
+    <p class="intro">O populație de șiruri aleatorii se încrucișează și suferă mutații, generație după generație, până când unul dintre ele devine identic cu ținta.</p>
+  </header>
+
+  <section class="specimen" aria-labelledby="titlu-specimen">
+    <h2 class="eticheta" id="titlu-specimen">Cel mai bun șir</h2>
+    <div class="gene" id="gene" role="img" aria-label=""></div>
+    <p class="stare" id="stare"></p>
+    <p class="rezultat" id="rezultat" role="status"></p>
+  </section>
+
+  <form class="comenzi" id="comenzi" novalidate>
+    <label class="camp camp-lat" for="tinta">Text-țintă
+      <input id="tinta" type="text" maxlength="80" autocomplete="off" autocapitalize="off" spellcheck="false">
+    </label>
+    <label class="camp" for="populatie">Populație
+      <input id="populatie" type="number" inputmode="numeric" min="2" max="2000" step="1">
+    </label>
+    <label class="camp" for="mutatie">Mutație (%)
+      <input id="mutatie" type="number" inputmode="decimal" min="0" max="100" step="0.1">
+    </label>
+    <label class="camp" for="elita">Elită (%)
+      <input id="elita" type="number" inputmode="decimal" min="0" max="100" step="1">
+    </label>
+    <label class="camp camp-jumatate" id="camp-viteza" for="viteza">Viteză
+      <select id="viteza">
+        <option value="lenta">Lentă</option>
+        <option value="normala" selected>Normală</option>
+        <option value="rapida">Rapidă</option>
+      </select>
+    </label>
+    <button id="buton" type="submit">Pornește</button>
+    <p class="eroare" id="eroare" role="alert" hidden></p>
+  </form>
+
+  <section class="jurnal-sectiune" aria-labelledby="titlu-jurnal">
+    <h2 class="eticheta" id="titlu-jurnal">Jurnalul generațiilor</h2>
+    <div class="jurnal" id="jurnal" role="log" aria-live="off" aria-labelledby="titlu-jurnal" tabindex="0"></div>
+  </section>
+</main>
+
+<script>
+// ============================================================
+// Algoritm genetic în browser — rescriere în JavaScript a
+// programului evolutie.py. Pașii sunt aceiași; diferă doar
+// afișarea (în pagină, nu în terminal).
+// ============================================================
+
+// ------------------------------------------------------------
+// PARAMETRI — valorile de pornire. Primele patru apar și în
+// pagină, deci le poți schimba fără să umbli în cod.
+// ------------------------------------------------------------
+
+const TINTA = 'Daily Business';   // textul pe care populația trebuie să-l „descopere"
+
+const MARIME_POPULATIE = 100;     // câte șiruri (indivizi) are fiecare generație (minimum 2)
+const RATA_MUTATIE = 0.015;       // șansa ca un caracter să fie înlocuit aleatoriu (0.015 = 1,5%)
+const PROCENT_ELITA = 0.10;       // cei mai buni 10% trec neschimbați în generația următoare
+const PROCENT_PARINTI = 0.50;     // părinții se aleg doar din cea mai bună jumătate a populației
+
+const MAX_GENERATII = 10000;      // plasă de siguranță: oprire dacă ținta nu e atinsă până aici
+
+// „Genele" posibile: litere mici și mari, spațiu și diacritice românești.
+const ALFABET_DE_BAZA =
+  'abcdefghijklmnopqrstuvwxyz' +
+  'ABCDEFGHIJKLMNOPQRSTUVWXYZ' +
+  ' ' +
+  'ăâîșțĂÂÎȘȚ';
+
+// Cât de repede se derulează generațiile pe ecran:
+// pauza (în milisecunde) dintre două actualizări și câte generații
+// se calculează la o actualizare.
+const VITEZE = {
+  lenta:   { pauza: 200, pasi: 1 },
+  normala: { pauza: 40,  pasi: 1 },
+  rapida:  { pauza: 0,   pasi: 25 },
+};
+
+// ------------------------------------------------------------
+// COMPONENTELE ALGORITMULUI
+// Un individ este o listă de caractere, nu un șir simplu: așa
+// merg corect și caracterele speciale (de exemplu emoji).
+// „cfg" conține parametrii rulării curente, citiți din pagină.
+// ------------------------------------------------------------
+
+function alegeAleator(lista) {
+  return lista[Math.floor(Math.random() * lista.length)];
+}
+
+// Creează un individ: caractere aleatorii, câte are și ținta.
+function sirAleator(cfg) {
+  return cfg.tinta.map(() => alegeAleator(cfg.alfabet));
+}
+
+// Scorul unui individ = câte caractere sunt pe poziția corectă.
+function fitness(sir, tinta) {
+  let scor = 0;
+  for (let i = 0; i < tinta.length; i++) {
+    if (sir[i] === tinta[i]) scor += 1;
+  }
+  return scor;
+}
+
+// Încrucișare: pe fiecare poziție, copilul moștenește caracterul
+// de la unul dintre cei doi părinți, ales la întâmplare.
+function incruciseaza(mama, tata) {
+  return mama.map((genaMama, i) => (Math.random() < 0.5 ? genaMama : tata[i]));
+}
+
+// Mutație: fiecare caracter are șansa „rataMutatie" de a fi înlocuit
+// cu unul aleatoriu. Mutațiile aduc „gene" noi, care poate nu existau
+// deloc în populație.
+function muteaza(sir, cfg) {
+  return sir.map((gena) =>
+    Math.random() < cfg.rataMutatie ? alegeAleator(cfg.alfabet) : gena
+  );
+}
+
+// Construiește o generație nouă. Primește populația deja sortată
+// descrescător după fitness (cei mai buni sunt primii).
+function generatiaUrmatoare(populatie, cfg) {
+  // 1. Elitism: cei mai buni indivizi sunt copiați neschimbați,
+  //    ca să nu pierdem niciodată cea mai bună soluție găsită.
+  const numarElita = Math.round(cfg.marimePopulatie * cfg.procentElita);
+  const nouaPopulatie = populatie.slice(0, numarElita);
+
+  // 2. Selecție: doar indivizii din partea de sus a clasamentului
+  //    au dreptul să devină părinți.
+  const numarParinti = Math.max(2, Math.round(cfg.marimePopulatie * PROCENT_PARINTI));
+  const parintiBuni = populatie.slice(0, numarParinti);
+
+  // 3. Completăm restul populației cu copii: alegem doi părinți buni
+  //    diferiți, îi încrucișăm, apoi aplicăm mutații copilului.
+  while (nouaPopulatie.length < cfg.marimePopulatie) {
+    const indexMama = Math.floor(Math.random() * parintiBuni.length);
+    let indexTata = Math.floor(Math.random() * (parintiBuni.length - 1));
+    if (indexTata >= indexMama) indexTata += 1;   // sare peste mamă, ca părinții să fie diferiți
+
+    const copil = muteaza(incruciseaza(parintiBuni[indexMama], parintiBuni[indexTata]), cfg);
+    nouaPopulatie.push(copil);
+  }
+
+  return nouaPopulatie;
+}
+
+// ------------------------------------------------------------
+// LEGĂTURA CU PAGINA
+// ------------------------------------------------------------
+
+const el = {
+  comenzi: document.getElementById('comenzi'),
+  tinta: document.getElementById('tinta'),
+  populatie: document.getElementById('populatie'),
+  mutatie: document.getElementById('mutatie'),
+  elita: document.getElementById('elita'),
+  campViteza: document.getElementById('camp-viteza'),
+  viteza: document.getElementById('viteza'),
+  buton: document.getElementById('buton'),
+  eroare: document.getElementById('eroare'),
+  gene: document.getElementById('gene'),
+  stare: document.getElementById('stare'),
+  rezultat: document.getElementById('rezultat'),
+  jurnal: document.getElementById('jurnal'),
+};
+
+// Dacă telefonul sau calculatorul cere „mișcare redusă", calculăm totul
+// dintr-o dată, fără derulare animată; viteza nu mai are atunci rost.
+const faraAnimatie = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+el.campViteza.hidden = faraAnimatie;
+
+// Rularea în curs (null = nu rulează nimic).
+let rulare = null;
+
+// Citește parametrii din pagină. Întoarce null (și arată un mesaj)
+// dacă o valoare nu este în regulă.
+function citesteParametri() {
+  const text = el.tinta.value.normalize('NFC');
+  const populatie = Math.round(Number(el.populatie.value));
+  const mutatie = Number(el.mutatie.value);
+  const elita = Number(el.elita.value);
+
+  let mesaj = '';
+  if (text === '') {
+    mesaj = 'Scrie un text-țintă, apoi apasă „Pornește".';
+  } else if (!(populatie >= 2 && populatie <= 2000)) {
+    mesaj = 'Populația trebuie să fie un număr între 2 și 2000.';
+  } else if (el.mutatie.value === '' || !(mutatie >= 0 && mutatie <= 100)) {
+    mesaj = 'Rata de mutație trebuie să fie între 0 și 100%.';
+  } else if (el.elita.value === '' || !(elita >= 0 && elita <= 100)) {
+    mesaj = 'Elita trebuie să fie între 0 și 100%.';
+  }
+
+  el.eroare.textContent = mesaj;
+  el.eroare.hidden = mesaj === '';
+  if (mesaj !== '') return null;
+
+  const tinta = Array.from(text);
+  return {
+    tinta,
+    // Caracterele din țintă care lipsesc din alfabet (cifre, punctuație etc.)
+    // sunt adăugate automat — altfel ținta n-ar putea fi atinsă niciodată.
+    alfabet: Array.from(new Set([...ALFABET_DE_BAZA, ...tinta])),
+    marimePopulatie: populatie,
+    rataMutatie: mutatie / 100,
+    procentElita: elita / 100,
+  };
+}
+
+// Golește afișarea și pregătește câte o căsuță pentru fiecare caracter.
+function pregatesteAfisarea(cfg) {
+  const lungime = cfg.tinta.length;
+  // Țintele lungi se împart pe mai multe rânduri egale, de cel mult 16 căsuțe.
+  const randuri = Math.ceil(lungime / 16);
+  el.gene.style.setProperty('--coloane', Math.ceil(lungime / randuri));
+
+  el.gene.textContent = '';
+  for (let i = 0; i < lungime; i++) {
+    const casuta = document.createElement('span');
+    casuta.className = 'gena';
+    el.gene.appendChild(casuta);
+  }
+
+  el.jurnal.textContent = '';
+  el.rezultat.textContent = '';
+}
+
+// Arată o generație: cel mai bun șir (sus, în căsuțe) și un rând nou în jurnal.
+function afiseazaGeneratia(generatie, sir, scor, tinta) {
+  const casute = el.gene.children;
+  for (let i = 0; i < tinta.length; i++) {
+    casute[i].textContent = sir[i];
+    casute[i].classList.toggle('ok', sir[i] === tinta[i]);
+  }
+  el.gene.setAttribute('aria-label', sir.join(''));
+  el.stare.textContent = `Generația ${generatie} · pe poziția corectă: ${scor} din ${tinta.length}`;
+
+  const rand = document.createElement('div');
+  rand.className = 'rand';
+
+  const numar = document.createElement('span');
+  numar.className = 'nr';
+  numar.textContent = generatie;
+
+  // Șirul este scris pe bucăți: caracterele potrivite sunt colorate.
+  const text = document.createElement('span');
+  text.className = 'sir';
+  let inceput = 0;
+  for (let i = 1; i <= tinta.length; i++) {
+    const potrivitLaInceput = sir[inceput] === tinta[inceput];
+    if (i === tinta.length || (sir[i] === tinta[i]) !== potrivitLaInceput) {
+      const bucata = document.createElement('span');
+      if (potrivitLaInceput) bucata.className = 'ok';
+      bucata.textContent = sir.slice(inceput, i).join('');
+      text.appendChild(bucata);
+      inceput = i;
+    }
+  }
+
+  const scorText = document.createElement('span');
+  scorText.textContent = `${scor}/${tinta.length}`;
+
+  rand.append(numar, text, scorText);
+  el.jurnal.appendChild(rand);
+}
+
+// Calculează și afișează o generație. Întoarce true când rularea s-a încheiat.
+function ruleazaOGeneratie(r) {
+  const cfg = r.cfg;
+
+  // Calculăm scorul fiecărui individ și sortăm populația:
+  // cel mai bun individ ajunge pe prima poziție.
+  const clasament = r.populatie
+    .map((sir) => ({ sir, scor: fitness(sir, cfg.tinta) }))
+    .sort((a, b) => b.scor - a.scor);
+  r.populatie = clasament.map((individ) => individ.sir);
+
+  const celMaiBun = clasament[0];
+  afiseazaGeneratia(r.generatie, celMaiBun.sir, celMaiBun.scor, cfg.tinta);
+
+  // Ne oprim când toate caracterele sunt pe poziția corectă.
+  if (celMaiBun.scor === cfg.tinta.length) {
+    el.rezultat.textContent = `Ținta a fost atinsă. Generații necesare: ${r.generatie}.`;
+    return true;
+  }
+
+  if (r.generatie >= MAX_GENERATII) {
+    el.rezultat.textContent = `M-am oprit la generația ${MAX_GENERATII} fără să ating ținta.`;
+    return true;
+  }
+
+  r.populatie = generatiaUrmatoare(r.populatie, cfg);
+  r.generatie += 1;
+  return false;
+}
+
+// Un „tic" al derulării: una sau mai multe generații, apoi o scurtă pauză.
+function pas() {
+  const viteza = VITEZE[el.viteza.value] || VITEZE.normala;
+  const pasi = faraAnimatie ? Infinity : viteza.pasi;
+
+  let gata = false;
+  for (let i = 0; i < pasi && !gata; i++) {
+    gata = ruleazaOGeneratie(rulare);
+  }
+
+  // Jurnalul rămâne derulat la ultima generație.
+  el.jurnal.scrollTop = el.jurnal.scrollHeight;
+
+  if (gata) {
+    rulare = null;
+    el.buton.textContent = 'Pornește';
+  } else {
+    rulare.temporizator = setTimeout(pas, viteza.pauza);
+  }
+}
+
+function opreste() {
+  if (!rulare) return;
+  clearTimeout(rulare.temporizator);
+  rulare = null;
+  el.buton.textContent = 'Pornește';
+  el.rezultat.textContent = 'Rulare oprită.';
+}
+
+function porneste() {
+  const cfg = citesteParametri();
+  if (!cfg) return;
+
+  opreste();
+  pregatesteAfisarea(cfg);
+
+  rulare = {
+    cfg,
+    generatie: 0,
+    // Generația 0: populația de pornire, complet aleatorie.
+    populatie: Array.from({ length: cfg.marimePopulatie }, () => sirAleator(cfg)),
+    temporizator: null,
+  };
+  el.buton.textContent = 'Oprește';
+  pas();
+}
+
+// Același buton pornește o rulare nouă sau o oprește pe cea în curs.
+el.comenzi.addEventListener('submit', (eveniment) => {
+  eveniment.preventDefault();
+  if (rulare) {
+    opreste();
+  } else {
+    porneste();
+  }
+});
+
+// Câmpurile din pagină pornesc de la valorile din constantele de sus.
+document.documentElement.lang = 'ro';
+el.tinta.value = TINTA;
+el.populatie.value = MARIME_POPULATIE;
+el.mutatie.value = Number((RATA_MUTATIE * 100).toFixed(2));
+el.elita.value = Number((PROCENT_ELITA * 100).toFixed(2));
+
+// Prima rulare pornește singură, la deschiderea paginii.
+porneste();
+</script>
+</body>
+</html>
