@@ -1,0 +1,841 @@
+<!doctype html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Viață artificială</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+  /* Aranjare: o singură coloană — lumea (pătrată) sus, statisticile sub ea, apoi comenzile.
+     Culorile și fontul sunt cele din PWA. */
+  :root {
+    --bg: #f1f5f9;
+    --surface: #ffffff;
+    --line: #cbd5e1;
+    --fg: #0f172a;
+    --muted: #475569;
+    --accent: #4f46e5;
+    --lume: #ffffff;                      /* fundalul hărții */
+    --hrana: #059669;                     /* mâncarea */
+    --contur: rgba(15, 23, 42, 0.55);     /* conturul creaturilor */
+    --lumina-creaturi: 48%;               /* luminozitatea culorii creaturilor */
+    --val: rgba(241, 245, 249, 0.88);     /* vălul de peste hartă, la final */
+    --font-text: "DM Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", "Roboto Mono", Menlo, Consolas, monospace;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0a0f1e;
+      --surface: #111827;
+      --line: #243044;
+      --fg: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #818cf8;
+      --lume: #111827;
+      --hrana: #10b981;
+      --contur: rgba(241, 245, 249, 0.6);
+      --lumina-creaturi: 62%;
+      --val: rgba(10, 15, 30, 0.88);
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0a0f1e;
+    --surface: #111827;
+    --line: #243044;
+    --fg: #f1f5f9;
+    --muted: #94a3b8;
+    --accent: #818cf8;
+    --lume: #111827;
+    --hrana: #10b981;
+    --contur: rgba(241, 245, 249, 0.6);
+    --lumina-creaturi: 62%;
+    --val: rgba(10, 15, 30, 0.88);
+    color-scheme: dark;
+  }
+
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font: 400 1rem/1.5 var(--font-text);
+  }
+
+  .pagina {
+    max-width: 40rem;
+    margin-inline: auto;
+    padding-block: 1.5rem 3rem;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+  }
+
+  .antet, .lume-sectiune {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+
+  h1, p, dl, dd { margin: 0; }
+
+  h1 {
+    font-size: 1.75rem;
+    font-weight: 600;
+    line-height: 1.15;
+    letter-spacing: -0.01em;
+    text-wrap: balance;
+  }
+
+  .intro { color: var(--muted); max-width: 60ch; }
+
+  .lume-cadru { position: relative; }
+
+  #panza {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    background: var(--lume);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+  }
+
+  .sfarsit {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    padding: 1.5rem;
+    background: var(--val);
+    border-radius: 6px;
+    font-weight: 600;
+    text-align: center;
+    text-wrap: balance;
+  }
+
+  .legenda { color: var(--muted); font-size: 0.8125rem; }
+
+  .statistici {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.875rem 0.75rem;
+  }
+  .statistici div {
+    min-width: 0;
+    padding-top: 0.5rem;
+    border-top: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+  }
+  .statistici dt { color: var(--muted); font-size: 0.75rem; font-weight: 500; }
+  .statistici dd {
+    font: 500 1.25rem/1.2 var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .comenzi {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.625rem;
+  }
+
+  button, select {
+    min-height: 2.75rem;
+    padding: 0.5rem 0.9rem;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    color: var(--fg);
+    font: 500 1rem/1.3 var(--font-text);
+  }
+  button { cursor: pointer; }
+  .principal { background: var(--fg); border-color: var(--fg); color: var(--bg); font-weight: 600; }
+
+  .camp-viteza {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    color: var(--muted);
+    font-size: 0.875rem;
+    font-weight: 500;
+  }
+
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .nota { color: var(--muted); font-size: 0.875rem; min-height: 1.5em; }
+</style>
+
+</head>
+<body>
+<main class="pagina">
+  <header class="antet">
+    <h1>Viață artificială</h1>
+    <p class="intro">Creaturile caută mâncare, se înmulțesc cu mici mutații și mor când rămân fără energie. Nimeni nu le spune ce e bine: rămân cele care apucă să se înmulțească.</p>
+  </header>
+
+  <section class="lume-sectiune" aria-label="Lumea">
+    <div class="lume-cadru">
+      <canvas id="panza" role="img" aria-label="Harta lumii: creaturi colorate și puncte de mâncare"></canvas>
+      <p class="sfarsit" id="sfarsit" role="status" hidden>Toate creaturile au murit. Apasă „Repornește” pentru o lume nouă.</p>
+    </div>
+    <p class="legenda">Punctele verzi sunt mâncare. Culoarea se moștenește, deci creaturile înrudite seamănă între ele; liniuța arată direcția de mers.</p>
+  </section>
+
+  <dl class="statistici">
+    <div><dt>Creaturi</dt><dd id="st-creaturi">0</dd></div>
+    <div><dt>Generația maximă</dt><dd id="st-generatie">0</dd></div>
+    <div><dt>Mâncare</dt><dd id="st-mancare">0</dd></div>
+    <div><dt>Viteză medie</dt><dd id="st-viteza">0</dd></div>
+    <div><dt>Mărime medie</dt><dd id="st-marime">0</dd></div>
+    <div><dt>Vedere medie</dt><dd id="st-vedere">0</dd></div>
+  </dl>
+
+  <div class="comenzi">
+    <button class="principal" id="pauza" type="button">Pauză</button>
+    <label class="camp-viteza" for="viteza">Viteză
+      <select id="viteza">
+        <option value="1" selected>1×</option>
+        <option value="2">2×</option>
+        <option value="4">4×</option>
+        <option value="8">8×</option>
+        <option value="16">16×</option>
+        <option value="32">32×</option>
+      </select>
+    </label>
+    <button id="reporneste" type="button">Repornește</button>
+    <button id="csv" type="button">Descarcă CSV</button>
+  </div>
+  <p class="nota" id="nota" role="status"></p>
+</main>
+
+<script>
+// ============================================================
+// Viață artificială cu evoluție deschisă.
+//
+// NU există nicio funcție de fitness și nicio țintă: nimic din cod
+// nu „notează” creaturile. O creatură care găsește mâncare trăiește
+// și se înmulțește; una care nu găsește, moare. Atât.
+// ============================================================
+
+// ============================================================
+// PARAMETRI — modifică-i liber ca să experimentezi
+// ============================================================
+
+// --- Lumea ---
+// Lumea nu are margini: cine iese printr-o parte intră prin cealaltă.
+const LATIME_LUME = 600;
+const INALTIME_LUME = 600;
+const PASI_PE_SECUNDA = 60;      // câți pași de simulare se fac pe secundă la viteza 1×
+
+// --- Mâncarea ---
+const MANCARE_INITIALA = 80;     // câte bucăți există la început
+const MANCARE_PE_PAS = 0.25;     // ritm constant: 0.25 înseamnă o bucată nouă la fiecare 4 pași
+const MAX_MANCARE = 300;         // peste această limită nu mai apare mâncare nouă
+const ENERGIE_MANCARE = 30;      // câtă energie dă o bucată
+const RAZA_MANCARE = 2.5;
+
+// --- Creaturile ---
+const CREATURI_INITIALE = 30;
+const MAX_CREATURI = 400;        // plasă de siguranță, ca pagina să nu se blocheze
+const ENERGIE_INITIALA = 100;
+const PRAG_REPRODUCERE = 120;    // peste acest prag, creatura face un copil și îi dă jumătate din energie
+const VITEZA_ROTIRE = 0.25;      // cât se poate roti o creatură într-un pas (în radiani)
+
+// --- Consumul de energie, la fiecare pas ---
+const COST_METABOLISM = 0.02;    // costul de a fi în viață
+const COST_MISCARE = 0.0007;     // se înmulțește cu mărime² × viteză²: cele mari și rapide plătesc mult
+const COST_VEDERE = 0.0002;      // se înmulțește cu raza de vedere: nici ochii buni nu sunt gratuiți
+
+// --- ADN: trăsăturile ---
+// Primele gene din ADN sunt trăsăturile de mai jos, în această ordine.
+// min/max = limitele între care poate evolua gena;
+// startMin/startMax = intervalul din care se aleg valorile primelor creaturi.
+const TRASATURI = [
+  { nume: 'viteza',  min: 0.2, max: 4,   startMin: 1,  startMax: 2 },    // unități parcurse pe pas
+  { nume: 'marime',  min: 3,   max: 16,  startMin: 5,  startMax: 8 },    // raza corpului
+  { nume: 'vedere',  min: 20,  max: 250, startMin: 50, startMax: 120 },  // raza de vedere
+  { nume: 'culoare', min: 0,   max: 360, startMin: 0,  startMax: 360, ciclica: true },  // nuanța (grade)
+];
+
+// --- ADN: creierul ---
+// Restul genelor sunt greutățile unei rețele neuronale minuscule.
+const NEURONI_ASCUNSI = 6;
+
+// --- Mutații (la fiecare naștere) ---
+const RATA_MUTATIE = 0.1;        // șansa ca o genă să se schimbe
+const PUTERE_MUTATIE = 0.06;     // cât de mult se schimbă o trăsătură (fracțiune din intervalul min–max)
+const MUTATIE_CREIER = 0.3;      // cât de mult se schimbă o greutate din creier
+
+// --- Prădători (opțional) ---
+const PRADATORI = true;          // pune false ca nimeni să nu mănânce pe nimeni
+const RAPORT_PRADATOR = 1.3;     // de câte ori trebuie să fie mai mare (ca rază) ca să-și poată mânca vecinul
+const EFICIENTA_PRADA = 0.8;     // ce parte din energia prăzii ajunge la prădător
+
+// --- Statistici și fișierul CSV ---
+const INTERVAL_STATISTICI = 120; // la câți pași se adaugă un rând nou în statistici
+const NUME_FISIER_CSV = 'viata_artificiala.csv';
+// Formatul de mai jos se deschide direct în Excel cu setări românești.
+// Pentru formatul internațional (de ex. pandas) pune ',' și false.
+const CSV_SEPARATOR = ';';
+const CSV_VIRGULA_ZECIMALA = true;
+
+// ============================================================
+// ADN-UL
+// Un ADN este o listă de numere: întâi trăsăturile, apoi creierul.
+// ============================================================
+
+const GENA_VITEZA = 0;
+const GENA_MARIME = 1;
+const GENA_VEDERE = 2;
+const GENA_CULOARE = 3;
+
+// Creierul primește 7 numere și scoate 2.
+const N_INTRARI = 7;
+const N_IESIRI = 2;
+// Fiecare neuron are câte o greutate pentru fiecare intrare, plus una proprie (pragul).
+const N_GREUTATI = (N_INTRARI + 1) * NEURONI_ASCUNSI + (NEURONI_ASCUNSI + 1) * N_IESIRI;
+
+function intre(min, max) {
+  return min + Math.random() * (max - min);
+}
+
+function limiteaza(valoare, min, max) {
+  return Math.min(max, Math.max(min, valoare));
+}
+
+// Număr aleatoriu „în formă de clopot”: de obicei aproape de 0, rar departe.
+function gauss() {
+  const u = 1 - Math.random();
+  const v = Math.random();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+}
+
+// ADN-ul unei creaturi din prima generație: complet la întâmplare.
+function adnAleator() {
+  const adn = [];
+  for (const t of TRASATURI) adn.push(intre(t.startMin, t.startMax));
+  for (let i = 0; i < N_GREUTATI; i++) adn.push(intre(-1, 1));
+  return adn;
+}
+
+// Copia cu mici greșeli pe care o primește copilul.
+function muteazaADN(adn) {
+  return adn.map((gena, i) => {
+    if (Math.random() >= RATA_MUTATIE) return gena;          // cele mai multe gene rămân neschimbate
+
+    if (i >= TRASATURI.length) return gena + gauss() * MUTATIE_CREIER;   // genă din creier
+
+    const t = TRASATURI[i];
+    const interval = t.max - t.min;
+    const valoare = gena + gauss() * PUTERE_MUTATIE * interval;
+    if (t.ciclica) return t.min + (((valoare - t.min) % interval) + interval) % interval;  // culoarea se învârte în cerc
+    return limiteaza(valoare, t.min, t.max);
+  });
+}
+
+// ============================================================
+// CREIERUL
+// O rețea neuronală cu un singur strat ascuns.
+// Intrări (toate între -1 și 1; 0 înseamnă „nu văd nimic”):
+//   0, 1  direcția spre cea mai apropiată mâncare (pe orizontală și pe verticală)
+//   2     cât de aproape e mâncarea (1 = lipită de mine, 0 = la marginea vederii)
+//   3, 4  direcția spre cea mai apropiată creatură
+//   5     cât de aproape e creatura
+//   6     cât de mare e creatura față de mine (pozitiv = mai mare decât mine)
+// Ieșiri: 2 numere care, împreună, dau direcția în care vrea să meargă.
+// ============================================================
+
+const intrari = new Float64Array(N_INTRARI);
+const ascunsi = new Float64Array(NEURONI_ASCUNSI);
+const iesiri = new Float64Array(N_IESIRI);
+
+function gandeste(adn) {
+  let k = TRASATURI.length;                 // creierul începe după genele de trăsături
+
+  for (let j = 0; j < NEURONI_ASCUNSI; j++) {
+    let suma = adn[k++];                    // pragul neuronului
+    for (let i = 0; i < N_INTRARI; i++) suma += adn[k++] * intrari[i];
+    ascunsi[j] = Math.tanh(suma);           // „strivește” rezultatul între -1 și 1
+  }
+
+  for (let o = 0; o < N_IESIRI; o++) {
+    let suma = adn[k++];
+    for (let j = 0; j < NEURONI_ASCUNSI; j++) suma += adn[k++] * ascunsi[j];
+    iesiri[o] = suma;
+  }
+}
+
+// ============================================================
+// LUMEA
+// ============================================================
+
+function creeazaCreatura(adn, x, y, energie, generatie) {
+  const viteza = adn[GENA_VITEZA];
+  const marime = adn[GENA_MARIME];
+  const vedere = adn[GENA_VEDERE];
+  return {
+    adn,
+    viteza,
+    marime,
+    vedere,
+    culoare: adn[GENA_CULOARE],
+    x,
+    y,
+    directie: intre(0, 2 * Math.PI),
+    energie,
+    generatie,
+    viu: true,
+    // Cât consumă pe pas: depinde doar de ADN, deci îl calculăm o singură dată.
+    consum: COST_METABOLISM
+      + COST_MISCARE * marime * marime * viteza * viteza
+      + COST_VEDERE * vedere,
+  };
+}
+
+function mancareNoua() {
+  return { x: intre(0, LATIME_LUME), y: intre(0, INALTIME_LUME) };
+}
+
+let lume = null;
+
+function lumeNoua() {
+  lume = {
+    pas: 0,
+    creaturi: [],
+    mancare: [],
+    restMancare: 0,        // fracțiunea de mâncare „în curs de apariție”
+    generatieMaxima: 1,
+    statistici: [],        // rândurile care ajung în CSV
+  };
+
+  for (let i = 0; i < MANCARE_INITIALA; i++) lume.mancare.push(mancareNoua());
+
+  for (let i = 0; i < CREATURI_INITIALE; i++) {
+    lume.creaturi.push(creeazaCreatura(
+      adnAleator(), intre(0, LATIME_LUME), intre(0, INALTIME_LUME), ENERGIE_INITIALA, 1
+    ));
+  }
+
+  lume.statistici.push(calculeazaStatistici());
+}
+
+const JUMATATE_LATIME = LATIME_LUME / 2;
+const JUMATATE_INALTIME = INALTIME_LUME / 2;
+
+// Un pas de simulare: apare mâncare, apoi fiecare creatură simte, mănâncă,
+// gândește, se mișcă, consumă energie și, eventual, moare sau se înmulțește.
+function pasSimulare() {
+  const creaturi = lume.creaturi;
+  const mancare = lume.mancare;
+
+  // --- Mâncarea apare în ritm constant ---
+  lume.restMancare += MANCARE_PE_PAS;
+  while (lume.restMancare >= 1) {
+    lume.restMancare -= 1;
+    if (mancare.length < MAX_MANCARE) mancare.push(mancareNoua());
+  }
+
+  const numar = creaturi.length;
+  const nouNascuti = [];
+  let populatie = numar;
+
+  for (let n = 0; n < numar; n++) {
+    const c = creaturi[n];
+    if (!c.viu) continue;                    // a fost mâncată mai devreme, în acest pas
+
+    // --- 1. Simțuri: cea mai apropiată mâncare din raza de vedere ---
+    // (distanțele țin cont că lumea „se închide” pe margini)
+    let indexMancare = -1;
+    let mDx = 0;
+    let mDy = 0;
+    let mDistanta2 = c.vedere * c.vedere;    // lucrăm cu pătratul distanței, e mai rapid
+    for (let i = 0; i < mancare.length; i++) {
+      let dx = mancare[i].x - c.x;
+      if (dx > JUMATATE_LATIME) dx -= LATIME_LUME; else if (dx < -JUMATATE_LATIME) dx += LATIME_LUME;
+      let dy = mancare[i].y - c.y;
+      if (dy > JUMATATE_INALTIME) dy -= INALTIME_LUME; else if (dy < -JUMATATE_INALTIME) dy += INALTIME_LUME;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < mDistanta2) { mDistanta2 = d2; indexMancare = i; mDx = dx; mDy = dy; }
+    }
+
+    // --- 2. Simțuri: cea mai apropiată creatură din raza de vedere ---
+    let vecina = null;
+    let vDx = 0;
+    let vDy = 0;
+    let vDistanta2 = c.vedere * c.vedere;
+    for (let i = 0; i < numar; i++) {
+      const alta = creaturi[i];
+      if (alta === c || !alta.viu) continue;
+      let dx = alta.x - c.x;
+      if (dx > JUMATATE_LATIME) dx -= LATIME_LUME; else if (dx < -JUMATATE_LATIME) dx += LATIME_LUME;
+      let dy = alta.y - c.y;
+      if (dy > JUMATATE_INALTIME) dy -= INALTIME_LUME; else if (dy < -JUMATATE_INALTIME) dy += INALTIME_LUME;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < vDistanta2) { vDistanta2 = d2; vecina = alta; vDx = dx; vDy = dy; }
+    }
+
+    // --- 3. Mănâncă mâncarea pe care o atinge ---
+    const atingere = c.marime + RAZA_MANCARE;
+    if (indexMancare >= 0 && mDistanta2 < atingere * atingere) {
+      c.energie += ENERGIE_MANCARE;
+      mancare[indexMancare] = mancare[mancare.length - 1];   // scoatem bucata din listă
+      mancare.pop();
+      indexMancare = -1;
+    }
+
+    // --- 4. Opțional: mănâncă vecina, dacă e destul de mică și a ajuns peste ea ---
+    if (PRADATORI && vecina
+        && c.marime >= vecina.marime * RAPORT_PRADATOR
+        && vDistanta2 < c.marime * c.marime) {
+      c.energie += vecina.energie * EFICIENTA_PRADA;
+      vecina.viu = false;
+      vecina = null;
+      populatie -= 1;
+    }
+
+    // --- 5. Creierul primește ce „vede” creatura și alege direcția ---
+    if (indexMancare >= 0) {
+      const d = Math.sqrt(mDistanta2) || 0.001;
+      intrari[0] = mDx / d;
+      intrari[1] = mDy / d;
+      intrari[2] = 1 - d / c.vedere;
+    } else {
+      intrari[0] = 0; intrari[1] = 0; intrari[2] = 0;
+    }
+    if (vecina) {
+      const d = Math.sqrt(vDistanta2) || 0.001;
+      intrari[3] = vDx / d;
+      intrari[4] = vDy / d;
+      intrari[5] = 1 - d / c.vedere;
+      intrari[6] = limiteaza(3 * (vecina.marime - c.marime) / (vecina.marime + c.marime), -1, 1);
+    } else {
+      intrari[3] = 0; intrari[4] = 0; intrari[5] = 0; intrari[6] = 0;
+    }
+    gandeste(c.adn);
+
+    // Creatura se rotește spre direcția dorită, dar nu mai mult de VITEZA_ROTIRE pe pas.
+    const directieDorita = Math.atan2(iesiri[1], iesiri[0]);
+    let rotire = directieDorita - c.directie;
+    rotire = Math.atan2(Math.sin(rotire), Math.cos(rotire));   // drumul cel mai scurt, stânga sau dreapta
+    c.directie += limiteaza(rotire, -VITEZA_ROTIRE, VITEZA_ROTIRE);
+
+    // --- 6. Mișcarea (ieșirea printr-o margine = intrarea prin cea opusă) ---
+    c.x = (c.x + Math.cos(c.directie) * c.viteza + LATIME_LUME) % LATIME_LUME;
+    c.y = (c.y + Math.sin(c.directie) * c.viteza + INALTIME_LUME) % INALTIME_LUME;
+
+    // --- 7. Consumul de energie; la zero, creatura moare ---
+    c.energie -= c.consum;
+    if (c.energie <= 0) {
+      c.viu = false;
+      populatie -= 1;
+      continue;
+    }
+
+    // --- 8. Reproducerea: copilul primește ADN-ul părintelui, cu mici mutații ---
+    if (c.energie >= PRAG_REPRODUCERE && populatie < MAX_CREATURI) {
+      c.energie /= 2;                         // părintele împarte energia cu puiul
+      const copil = creeazaCreatura(
+        muteazaADN(c.adn),
+        (c.x + intre(-2, 2) * c.marime + LATIME_LUME) % LATIME_LUME,
+        (c.y + intre(-2, 2) * c.marime + INALTIME_LUME) % INALTIME_LUME,
+        c.energie,
+        c.generatie + 1
+      );
+      nouNascuti.push(copil);
+      populatie += 1;
+      if (copil.generatie > lume.generatieMaxima) lume.generatieMaxima = copil.generatie;
+    }
+  }
+
+  // Scoatem morții și adăugăm nou-născuții.
+  lume.creaturi = creaturi.filter((c) => c.viu).concat(nouNascuti);
+  lume.pas += 1;
+
+  // Un rând nou în statistici, din când în când (și un ultim rând dacă lumea a rămas goală).
+  if (lume.pas % INTERVAL_STATISTICI === 0 || lume.creaturi.length === 0) {
+    lume.statistici.push(calculeazaStatistici());
+  }
+}
+
+// ============================================================
+// STATISTICI ȘI CSV
+// ============================================================
+
+function calculeazaStatistici() {
+  const numar = lume.creaturi.length;
+  let viteza = 0;
+  let marime = 0;
+  let vedere = 0;
+  for (const c of lume.creaturi) {
+    viteza += c.viteza;
+    marime += c.marime;
+    vedere += c.vedere;
+  }
+  return {
+    pas: lume.pas,
+    creaturi: numar,
+    mancare: lume.mancare.length,
+    generatieMaxima: lume.generatieMaxima,
+    vitezaMedie: numar ? viteza / numar : 0,
+    marimeMedie: numar ? marime / numar : 0,
+    vedereMedie: numar ? vedere / numar : 0,
+  };
+}
+
+function numarCSV(valoare, zecimale) {
+  const text = valoare.toFixed(zecimale);
+  return CSV_VIRGULA_ZECIMALA ? text.replace('.', ',') : text;
+}
+
+// Câte un rând pentru fiecare moment înregistrat, de la începutul lumii până acum.
+function construiesteCSV() {
+  const randuri = [
+    ['pas', 'secunde', 'creaturi', 'mancare', 'generatie_maxima', 'viteza_medie', 'marime_medie', 'vedere_medie'],
+  ];
+  for (const s of lume.statistici) {
+    randuri.push([
+      s.pas,
+      numarCSV(s.pas / PASI_PE_SECUNDA, 1),
+      s.creaturi,
+      s.mancare,
+      s.generatieMaxima,
+      numarCSV(s.vitezaMedie, 3),
+      numarCSV(s.marimeMedie, 3),
+      numarCSV(s.vedereMedie, 2),
+    ]);
+  }
+  return randuri.map((rand) => rand.join(CSV_SEPARATOR)).join('\n') + '\n';
+}
+
+// ============================================================
+// LEGĂTURA CU PAGINA: desen, statistici pe ecran, butoane
+// ============================================================
+
+const el = {
+  panza: document.getElementById('panza'),
+  sfarsit: document.getElementById('sfarsit'),
+  creaturi: document.getElementById('st-creaturi'),
+  generatie: document.getElementById('st-generatie'),
+  mancare: document.getElementById('st-mancare'),
+  viteza: document.getElementById('st-viteza'),
+  marime: document.getElementById('st-marime'),
+  vedere: document.getElementById('st-vedere'),
+  pauza: document.getElementById('pauza'),
+  alegeViteza: document.getElementById('viteza'),
+  reporneste: document.getElementById('reporneste'),
+  csv: document.getElementById('csv'),
+  nota: document.getElementById('nota'),
+};
+const ctx = el.panza.getContext('2d');
+
+// Dacă dispozitivul cere „mișcare redusă”, lumea pornește pe pauză.
+let pePauza = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+let trebuieDesenat = true;
+
+// Pânza are aceeași formă ca lumea și atâția pixeli câți are ecranul.
+function potrivestePanza() {
+  const latime = el.panza.clientWidth;
+  const densitate = Math.min(window.devicePixelRatio || 1, 2);
+  el.panza.width = Math.max(1, Math.round(latime * densitate));
+  el.panza.height = Math.max(1, Math.round(latime * densitate * INALTIME_LUME / LATIME_LUME));
+  trebuieDesenat = true;
+}
+
+function deseneaza() {
+  // Culorile vin din temă (luminoasă sau întunecată).
+  const stil = getComputedStyle(el.panza);
+  const culoareLume = stil.getPropertyValue('--lume').trim();
+  const culoareHrana = stil.getPropertyValue('--hrana').trim();
+  const culoareContur = stil.getPropertyValue('--contur').trim();
+  const lumina = stil.getPropertyValue('--lumina-creaturi').trim();
+
+  // De aici încolo desenăm direct în unitățile lumii.
+  const scara = el.panza.width / LATIME_LUME;
+  ctx.setTransform(scara, 0, 0, scara, 0, 0);
+
+  ctx.fillStyle = culoareLume;
+  ctx.fillRect(0, 0, LATIME_LUME, INALTIME_LUME);
+
+  // Mâncarea: puncte mici.
+  ctx.fillStyle = culoareHrana;
+  ctx.beginPath();
+  for (const m of lume.mancare) {
+    ctx.moveTo(m.x + RAZA_MANCARE, m.y);
+    ctx.arc(m.x, m.y, RAZA_MANCARE, 0, 2 * Math.PI);
+  }
+  ctx.fill();
+
+  // Creaturile: un cerc de mărimea și culoarea din ADN, cu o liniuță spre direcția de mers.
+  ctx.strokeStyle = culoareContur;
+  ctx.lineWidth = 1;
+  for (const c of lume.creaturi) {
+    ctx.fillStyle = `hsl(${c.culoare.toFixed(0)}, 70%, ${lumina})`;
+    ctx.beginPath();
+    ctx.arc(c.x, c.y, c.marime, 0, 2 * Math.PI);
+    ctx.fill();
+    ctx.moveTo(c.x, c.y);
+    ctx.lineTo(c.x + Math.cos(c.directie) * c.marime, c.y + Math.sin(c.directie) * c.marime);
+    ctx.stroke();
+  }
+}
+
+function numarAfisat(valoare, zecimale) {
+  return valoare.toLocaleString('ro-RO', {
+    minimumFractionDigits: zecimale,
+    maximumFractionDigits: zecimale,
+  });
+}
+
+function afiseazaStatistici() {
+  const s = calculeazaStatistici();
+  el.creaturi.textContent = s.creaturi;
+  el.generatie.textContent = s.generatieMaxima;
+  el.mancare.textContent = s.mancare;
+  el.viteza.textContent = numarAfisat(s.vitezaMedie, 2);
+  el.marime.textContent = numarAfisat(s.marimeMedie, 2);
+  el.vedere.textContent = numarAfisat(s.vedereMedie, 1);
+  el.sfarsit.hidden = s.creaturi > 0;
+}
+
+// --- Bucla principală ---
+// La fiecare cadru al ecranului facem atâția pași câți cere viteza aleasă,
+// apoi redesenăm. Dacă telefonul nu ține ritmul, sărim peste restanțe.
+let timpAnterior = null;
+let restPasi = 0;
+let ultimaAfisare = 0;
+
+function cadru(timp) {
+  const secunde = timpAnterior === null ? 0 : Math.min(timp - timpAnterior, 100) / 1000;
+  timpAnterior = timp;
+
+  if (!pePauza && lume.creaturi.length > 0) {
+    restPasi += secunde * PASI_PE_SECUNDA * Number(el.alegeViteza.value);
+    const pasi = Math.floor(restPasi);
+    restPasi = Math.min(restPasi - pasi, 1);
+
+    const inceput = performance.now();
+    for (let i = 0; i < pasi; i++) {
+      pasSimulare();
+      if (lume.creaturi.length === 0) break;            // lumea a rămas goală
+      if (performance.now() - inceput > 10) break;      // nu blocăm ecranul
+    }
+    trebuieDesenat = true;
+  }
+
+  if (trebuieDesenat) {
+    deseneaza();
+    trebuieDesenat = false;
+  }
+
+  // Cifrele se actualizează de câteva ori pe secundă, ca să poată fi citite.
+  if (timp - ultimaAfisare > 250) {
+    afiseazaStatistici();
+    ultimaAfisare = timp;
+  }
+
+  requestAnimationFrame(cadru);
+}
+
+// --- Butoane ---
+
+function actualizeazaButonPauza() {
+  el.pauza.textContent = pePauza ? 'Continuă' : 'Pauză';
+}
+
+el.pauza.addEventListener('click', () => {
+  pePauza = !pePauza;
+  actualizeazaButonPauza();
+});
+
+// „Repornește” șterge lumea și statisticile, așa că cere o a doua apăsare.
+let asteaptaConfirmare = null;
+
+function anuleazaConfirmarea() {
+  clearTimeout(asteaptaConfirmare);
+  asteaptaConfirmare = null;
+  el.reporneste.textContent = 'Repornește';
+}
+
+el.reporneste.addEventListener('click', () => {
+  if (asteaptaConfirmare === null) {
+    el.reporneste.textContent = 'Sigur? Apasă din nou';
+    asteaptaConfirmare = setTimeout(anuleazaConfirmarea, 3000);
+    return;
+  }
+  anuleazaConfirmarea();
+  lumeNoua();
+  el.nota.textContent = '';
+  trebuieDesenat = true;
+  afiseazaStatistici();
+});
+
+// --- Salvarea fișierului CSV ---
+// Într-un browser obișnuit, fișierul se descarcă direct.
+// Când pagina e deschisă ca Artifact în Claude, descărcarea directă e blocată,
+// așa că fișierul se salvează prin funcția de salvare pusă la dispoziție de Claude.
+let salvareClaude = null;
+if (window.claude && window.claude.use) {
+  window.claude.use('downloads').then((salvare) => { salvareClaude = salvare; }, () => {});
+}
+
+el.csv.addEventListener('click', async () => {
+  const text = construiesteCSV();
+  const randuri = lume.statistici.length;
+
+  if (salvareClaude) {
+    try {
+      await salvareClaude.save({ filename: NUME_FISIER_CSV, data: text });
+      el.nota.textContent = `Am salvat ${NUME_FISIER_CSV} (${randuri} rânduri).`;
+    } catch (eroare) {
+      if (eroare && eroare.code === 'declined') {
+        el.nota.textContent = 'Salvarea a fost anulată.';
+      } else if (eroare && eroare.code === 'rate_limited') {
+        el.nota.textContent = 'Prea multe salvări una după alta. Mai încearcă peste câteva secunde.';
+      } else {
+        el.nota.textContent = 'Fișierul nu poate fi salvat de aici. Deschide pagina într-un browser.';
+      }
+    }
+    return;
+  }
+
+  if (window.claude) {
+    // Artifact fără funcția de salvare: punem măcar conținutul în clipboard.
+    try {
+      await navigator.clipboard.writeText(text);
+      el.nota.textContent = 'Fișierul nu poate fi salvat de aici, așa că am copiat conținutul CSV. Lipește-l într-un fișier.';
+    } catch (eroare) {
+      el.nota.textContent = 'Fișierul nu poate fi salvat de aici. Deschide pagina într-un browser.';
+    }
+    return;
+  }
+
+  const legatura = document.createElement('a');
+  legatura.href = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
+  legatura.download = NUME_FISIER_CSV;
+  document.body.appendChild(legatura);
+  legatura.click();
+  legatura.remove();
+  setTimeout(() => URL.revokeObjectURL(legatura.href), 1000);
+  el.nota.textContent = `Am descărcat ${NUME_FISIER_CSV} (${randuri} rânduri).`;
+});
+
+// --- Pornirea ---
+document.documentElement.lang = 'ro';
+el.panza.style.aspectRatio = `${LATIME_LUME} / ${INALTIME_LUME}`;
+lumeNoua();
+actualizeazaButonPauza();
+potrivestePanza();
+new ResizeObserver(potrivestePanza).observe(el.panza);
+deseneaza();
+afiseazaStatistici();
+requestAnimationFrame(cadru);
+</script>
+</body>
+</html>
