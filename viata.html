@@ -16,8 +16,10 @@
     --muted: #475569;
     --accent: #4f46e5;
     --lume: #ffffff;                      /* fundalul hărții */
-    --hrana: #059669;                     /* mâncarea */
-    --contur: rgba(15, 23, 42, 0.55);     /* conturul creaturilor */
+    --zona: rgba(5, 150, 105, 0.07);      /* zonele fertile */
+    --hrana: #059669;                     /* plantele */
+    --carne: #be123c;                     /* leșurile și conturul vânătorilor */  
+    --contur: rgba(15, 23, 42, 0.55);     /* conturul celorlalte creaturi */
     --lumina-creaturi: 48%;               /* luminozitatea culorii creaturilor */
     --val: rgba(241, 245, 249, 0.88);     /* vălul de peste hartă, la final */
     --font-text: "DM Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -33,7 +35,9 @@
       --muted: #94a3b8;
       --accent: #818cf8;
       --lume: #111827;
+      --zona: rgba(16, 185, 129, 0.09);
       --hrana: #10b981;
+      --carne: #fb7185;
       --contur: rgba(241, 245, 249, 0.6);
       --lumina-creaturi: 62%;
       --val: rgba(10, 15, 30, 0.88);
@@ -48,7 +52,9 @@
     --muted: #94a3b8;
     --accent: #818cf8;
     --lume: #111827;
+    --zona: rgba(16, 185, 129, 0.09);
     --hrana: #10b981;
+    --carne: #fb7185;
     --contur: rgba(241, 245, 249, 0.6);
     --lumina-creaturi: 62%;
     --val: rgba(10, 15, 30, 0.88);
@@ -182,19 +188,22 @@
 
   <section class="lume-sectiune" aria-label="Lumea">
     <div class="lume-cadru">
-      <canvas id="panza" role="img" aria-label="Harta lumii: creaturi colorate și puncte de mâncare"></canvas>
+      <canvas id="panza" role="img" aria-label="Harta lumii: creaturi colorate, plante, leșuri și zone fertile"></canvas>
       <p class="sfarsit" id="sfarsit" role="status" hidden>Toate creaturile au murit. Apasă „Repornește” pentru o lume nouă.</p>
     </div>
-    <p class="legenda">Punctele verzi sunt mâncare. Culoarea se moștenește, deci creaturile înrudite seamănă între ele; liniuța arată direcția de mers.</p>
+    <p class="legenda">Punctele verzi sunt plante, iar petele verzui sunt zonele fertile. Pătratele roșii sunt leșuri. Culoarea unei creaturi se moștenește. Conturul roșu arată un vânător, adică o creatură care mănâncă și carne: cu cât e mai gros, cu atât mai multă.</p>
   </section>
 
   <dl class="statistici">
     <div><dt>Creaturi</dt><dd id="st-creaturi">0</dd></div>
+    <div><dt>Vânători</dt><dd id="st-vanatori">0</dd></div>
     <div><dt>Generația maximă</dt><dd id="st-generatie">0</dd></div>
-    <div><dt>Mâncare</dt><dd id="st-mancare">0</dd></div>
     <div><dt>Viteză medie</dt><dd id="st-viteza">0</dd></div>
     <div><dt>Mărime medie</dt><dd id="st-marime">0</dd></div>
     <div><dt>Vedere medie</dt><dd id="st-vedere">0</dd></div>
+    <div><dt>Carne în dietă</dt><dd id="st-dieta">0%</dd></div>
+    <div><dt>Plante</dt><dd id="st-plante">0</dd></div>
+    <div><dt>Anotimp</dt><dd id="st-anotimp">—</dd></div>
   </dl>
 
   <div class="comenzi">
@@ -234,23 +243,60 @@ const LATIME_LUME = 600;
 const INALTIME_LUME = 600;
 const PASI_PE_SECUNDA = 60;      // câți pași de simulare se fac pe secundă la viteza 1×
 
-// --- Mâncarea ---
-const MANCARE_INITIALA = 80;     // câte bucăți există la început
-const MANCARE_PE_PAS = 0.25;     // ritm constant: 0.25 înseamnă o bucată nouă la fiecare 4 pași
-const MAX_MANCARE = 300;         // peste această limită nu mai apare mâncare nouă
-const ENERGIE_MANCARE = 30;      // câtă energie dă o bucată
-const RAZA_MANCARE = 2.5;
+// --- Plantele (mâncarea care apare singură) ---
+const PLANTE_INITIALE = 80;      // câte există la început
+const PLANTE_PE_PAS = 0.25;      // ritmul mediu: 0.25 înseamnă o plantă nouă la fiecare 4 pași
+const MAX_PLANTE = 300;          // peste această limită nu mai apar plante noi
+const ENERGIE_PLANTA = 30;       // câtă energie dă o plantă unui erbivor pur
+const RAZA_PLANTA = 2.5;
+
+// --- Zone fertile ---
+// Cele mai multe plante apar în câteva zone; restul hărții e aproape deșert.
+const ZONE_FERTILE = 3;          // câte zone sunt (0 = plantele apar la fel peste tot)
+const RAZA_ZONA = 45;            // cât de întinsă e o zonă
+const PROCENT_IN_ZONE = 0.75;    // ce parte din plante apare în zone; restul apar oriunde
+
+// --- Anotimpuri ---
+// Ritmul plantelor urcă și coboară de-a lungul unui „an”.
+const DURATA_AN = 3600;          // câți pași durează un an (3600 = un minut la viteza 1×)
+const AMPLITUDINE_ANOTIMP = 0.6; // 0.6 = vara apar cu 60% mai multe plante, iarna cu 60% mai puține; 0 = fără anotimpuri
+
+// --- Corpul și leșurile ---
+// Corpul unei creaturi „conține” energie: VALOARE_CORP × mărime². Părintele o plătește când face puiul.
+// O creatură moartă de foame rămâne pe hartă ca leș, cu energia corpului ei, pentru cine poate digera carne.
+const VALOARE_CORP = 1;
+const DURATA_LES = 1500;         // după câți pași dispare un leș nemâncat
+const MAX_LESURI = 200;
+const RAZA_LES = 2.5;
+
+// --- Dieta ---
+// Gena „dieta” merge de la 0 (erbivor pur) la 1 (carnivor pur) și hotărăște câtă energie
+// scoate creatura din plante și câtă din carne (leșuri și pradă).
+// Compromisul e rotunjit: cu CURBA_DIETA = 1.5, un omnivor (dieta 0.5) scoate 65% din amândouă,
+// iar un erbivor poate deveni treptat vânător fără o etapă în care moare de foame.
+// Cu 1 compromisul e sever (omnivorul scoate doar 50% din fiecare); cu 2 e blând (75%).
+const CURBA_DIETA = 1.5;
+const DIGESTIE_MINIMA = 0.25;    // o creatură mănâncă un lucru doar dacă scoate măcar atât din el;
+                                 // cine poate digera carne poate și vâna
+
+// --- Vânătoarea (opțional) ---
+// O creatură care poate digera carne își ucide și mănâncă vecina, dacă e destul de mare față de ea.
+const PRADATORI = true;          // pune false ca nimeni să nu ucidă pe nimeni
+const RAPORT_PRADATOR = 1.2;     // de câte ori trebuie să fie vânătorul mai mare (ca rază) decât prada
+const EFICIENTA_PRADA = 1;       // ce parte din energia prăzii poate fi mâncată (plus valoarea corpului)
 
 // --- Creaturile ---
 const CREATURI_INITIALE = 30;
 const MAX_CREATURI = 400;        // plasă de siguranță, ca pagina să nu se blocheze
 const ENERGIE_INITIALA = 100;
-const PRAG_REPRODUCERE = 120;    // peste acest prag, creatura face un copil și îi dă jumătate din energie
+const PRAG_REPRODUCERE = 120;    // cu atâta energie (plus cât costă corpul puiului), creatura face un pui
+                                 // și împarte cu el energia rămasă
 const VITEZA_ROTIRE = 0.25;      // cât se poate roti o creatură într-un pas (în radiani)
 
 // --- Consumul de energie, la fiecare pas ---
-const COST_METABOLISM = 0.02;    // costul de a fi în viață
+const COST_METABOLISM = 0.0005;  // costul de a fi în viață; se înmulțește cu mărime² (un corp mare cere mai mult)
 const COST_MISCARE = 0.0007;     // se înmulțește cu mărime² × viteză²: cele mari și rapide plătesc mult
+const COST_REPAUS = 0.25;        // ce parte din costul vitezei maxime se plătește și stând pe loc (mușchii costă)
 const COST_VEDERE = 0.0002;      // se înmulțește cu raza de vedere: nici ochii buni nu sunt gratuiți
 
 // --- ADN: trăsăturile ---
@@ -258,25 +304,21 @@ const COST_VEDERE = 0.0002;      // se înmulțește cu raza de vedere: nici och
 // min/max = limitele între care poate evolua gena;
 // startMin/startMax = intervalul din care se aleg valorile primelor creaturi.
 const TRASATURI = [
-  { nume: 'viteza',  min: 0.2, max: 4,   startMin: 1,  startMax: 2 },    // unități parcurse pe pas
+  { nume: 'viteza',  min: 0.2, max: 4,   startMin: 1,  startMax: 2 },    // viteza maximă (unități pe pas)
   { nume: 'marime',  min: 3,   max: 16,  startMin: 5,  startMax: 8 },    // raza corpului
   { nume: 'vedere',  min: 20,  max: 250, startMin: 50, startMax: 120 },  // raza de vedere
   { nume: 'culoare', min: 0,   max: 360, startMin: 0,  startMax: 360, ciclica: true },  // nuanța (grade)
+  { nume: 'dieta',   min: 0,   max: 1,   startMin: 0,  startMax: 0.2 },  // 0 = erbivor, 1 = carnivor; primele creaturi pornesc aproape erbivore
 ];
 
 // --- ADN: creierul ---
 // Restul genelor sunt greutățile unei rețele neuronale minuscule.
-const NEURONI_ASCUNSI = 6;
+const NEURONI_ASCUNSI = 8;
 
 // --- Mutații (la fiecare naștere) ---
 const RATA_MUTATIE = 0.1;        // șansa ca o genă să se schimbe
 const PUTERE_MUTATIE = 0.06;     // cât de mult se schimbă o trăsătură (fracțiune din intervalul min–max)
 const MUTATIE_CREIER = 0.3;      // cât de mult se schimbă o greutate din creier
-
-// --- Prădători (opțional) ---
-const PRADATORI = true;          // pune false ca nimeni să nu mănânce pe nimeni
-const RAPORT_PRADATOR = 1.3;     // de câte ori trebuie să fie mai mare (ca rază) ca să-și poată mânca vecinul
-const EFICIENTA_PRADA = 0.8;     // ce parte din energia prăzii ajunge la prădător
 
 // --- Statistici și fișierul CSV ---
 const INTERVAL_STATISTICI = 120; // la câți pași se adaugă un rând nou în statistici
@@ -295,10 +337,11 @@ const GENA_VITEZA = 0;
 const GENA_MARIME = 1;
 const GENA_VEDERE = 2;
 const GENA_CULOARE = 3;
+const GENA_DIETA = 4;
 
-// Creierul primește 7 numere și scoate 2.
-const N_INTRARI = 7;
-const N_IESIRI = 2;
+// Creierul primește 12 numere și scoate 3.
+const N_INTRARI = 12;
+const N_IESIRI = 3;
 // Fiecare neuron are câte o greutate pentru fiecare intrare, plus una proprie (pragul).
 const N_GREUTATI = (N_INTRARI + 1) * NEURONI_ASCUNSI + (NEURONI_ASCUNSI + 1) * N_IESIRI;
 
@@ -308,6 +351,11 @@ function intre(min, max) {
 
 function limiteaza(valoare, min, max) {
   return Math.min(max, Math.max(min, valoare));
+}
+
+// Aduce o coordonată înapoi în lume: ce iese printr-o margine intră prin cea opusă.
+function infasoara(valoare, marime) {
+  return ((valoare % marime) + marime) % marime;
 }
 
 // Număr aleatoriu „în formă de clopot”: de obicei aproape de 0, rar departe.
@@ -335,7 +383,7 @@ function muteazaADN(adn) {
     const t = TRASATURI[i];
     const interval = t.max - t.min;
     const valoare = gena + gauss() * PUTERE_MUTATIE * interval;
-    if (t.ciclica) return t.min + (((valoare - t.min) % interval) + interval) % interval;  // culoarea se învârte în cerc
+    if (t.ciclica) return t.min + infasoara(valoare - t.min, interval);  // culoarea se învârte în cerc
     return limiteaza(valoare, t.min, t.max);
   });
 }
@@ -344,12 +392,18 @@ function muteazaADN(adn) {
 // CREIERUL
 // O rețea neuronală cu un singur strat ascuns.
 // Intrări (toate între -1 și 1; 0 înseamnă „nu văd nimic”):
-//   0, 1  direcția spre cea mai apropiată mâncare (pe orizontală și pe verticală)
-//   2     cât de aproape e mâncarea (1 = lipită de mine, 0 = la marginea vederii)
-//   3, 4  direcția spre cea mai apropiată creatură
-//   5     cât de aproape e creatura
-//   6     cât de mare e creatura față de mine (pozitiv = mai mare decât mine)
-// Ieșiri: 2 numere care, împreună, dau direcția în care vrea să meargă.
+//   0, 1   direcția spre cea mai apropiată plantă (pe orizontală și pe verticală)
+//   2      cât de aproape e planta (1 = lipită de mine, 0 = la marginea vederii)
+//   3, 4   direcția spre cel mai apropiat leș
+//   5      cât de aproape e leșul
+//   6, 7   direcția spre cea mai apropiată creatură
+//   8      cât de aproape e creatura
+//   9      cât de mare e creatura față de mine (pozitiv = mai mare decât mine)
+//   10     ce mănâncă acea creatură (-1 = erbivor, 1 = carnivor)
+//   11     câtă energie am eu (-1 = aproape deloc, 1 = gata de reproducere)
+// Ieșiri:
+//   0, 1   două numere care, împreună, dau direcția în care vrea să meargă
+//   2      cât de repede vrea să meargă, din viteza ei maximă
 // ============================================================
 
 const intrari = new Float64Array(N_INTRARI);
@@ -380,26 +434,54 @@ function creeazaCreatura(adn, x, y, energie, generatie) {
   const viteza = adn[GENA_VITEZA];
   const marime = adn[GENA_MARIME];
   const vedere = adn[GENA_VEDERE];
+  const costVitezaMaxima = COST_MISCARE * marime * marime * viteza * viteza;
   return {
     adn,
-    viteza,
+    viteza,                // viteza maximă; cea folosită o alege creierul la fiecare pas
     marime,
     vedere,
     culoare: adn[GENA_CULOARE],
+    dieta: adn[GENA_DIETA],
+    digeraPlante: 1 - Math.pow(adn[GENA_DIETA], CURBA_DIETA),      // ce parte din energia unei plante îi rămâne
+    digeraCarne: 1 - Math.pow(1 - adn[GENA_DIETA], CURBA_DIETA),   // ce parte din energia cărnii îi rămâne
     x,
     y,
     directie: intre(0, 2 * Math.PI),
+    vitezaFolosita: 0,
     energie,
     generatie,
     viu: true,
-    // Cât consumă pe pas: depinde doar de ADN, deci îl calculăm o singură dată.
-    consum: COST_METABOLISM
-      + COST_MISCARE * marime * marime * viteza * viteza
-      + COST_VEDERE * vedere,
+    corp: VALOARE_CORP * marime * marime,   // energia din corp: plătită la naștere, rămâne în leș la moarte
+    // Ce plătește la fiecare pas orice ar face: depinde doar de ADN, deci îl calculăm o singură dată.
+    consumFix: COST_METABOLISM * marime * marime + COST_VEDERE * vedere + COST_REPAUS * costVitezaMaxima,
+    // Costul mișcării propriu-zise se înmulțește cu (viteza folosită)².
+    costMiscare: (1 - COST_REPAUS) * COST_MISCARE * marime * marime,
   };
 }
 
-function mancareNoua() {
+// De câte ori mai multe (sau mai puține) plante apar acum, față de medie.
+function hranaAnotimp(pas) {
+  return 1 + AMPLITUDINE_ANOTIMP * Math.sin(2 * Math.PI * pas / DURATA_AN);
+}
+
+function numeAnotimp(pas) {
+  if (AMPLITUDINE_ANOTIMP === 0) return '—';
+  const faza = (pas % DURATA_AN) / DURATA_AN;
+  if (faza < 0.125 || faza >= 0.875) return 'primăvară';
+  if (faza < 0.375) return 'vară';            // aici apar cele mai multe plante
+  if (faza < 0.625) return 'toamnă';
+  return 'iarnă';                             // aici apar cele mai puține
+}
+
+// Locul unei plante noi: de obicei într-o zonă fertilă, uneori oriunde.
+function plantaNoua() {
+  if (lume.zone.length > 0 && Math.random() < PROCENT_IN_ZONE) {
+    const zona = lume.zone[Math.floor(Math.random() * lume.zone.length)];
+    return {
+      x: infasoara(zona.x + gauss() * RAZA_ZONA, LATIME_LUME),
+      y: infasoara(zona.y + gauss() * RAZA_ZONA, INALTIME_LUME),
+    };
+  }
   return { x: intre(0, LATIME_LUME), y: intre(0, INALTIME_LUME) };
 }
 
@@ -408,14 +490,21 @@ let lume = null;
 function lumeNoua() {
   lume = {
     pas: 0,
+    zone: [],              // centrele zonelor fertile
+    plante: [],
+    lesuri: [],
     creaturi: [],
-    mancare: [],
-    restMancare: 0,        // fracțiunea de mâncare „în curs de apariție”
+    restPlante: 0,         // fracțiunea de plantă „în curs de apariție”
     generatieMaxima: 1,
+    ucideri: 0,            // câte creaturi au fost vânate, de la începutul lumii
     statistici: [],        // rândurile care ajung în CSV
   };
 
-  for (let i = 0; i < MANCARE_INITIALA; i++) lume.mancare.push(mancareNoua());
+  for (let i = 0; i < ZONE_FERTILE; i++) {
+    lume.zone.push({ x: intre(0, LATIME_LUME), y: intre(0, INALTIME_LUME) });
+  }
+
+  for (let i = 0; i < PLANTE_INITIALE; i++) lume.plante.push(plantaNoua());
 
   for (let i = 0; i < CREATURI_INITIALE; i++) {
     lume.creaturi.push(creeazaCreatura(
@@ -429,17 +518,65 @@ function lumeNoua() {
 const JUMATATE_LATIME = LATIME_LUME / 2;
 const JUMATATE_INALTIME = INALTIME_LUME / 2;
 
-// Un pas de simulare: apare mâncare, apoi fiecare creatură simte, mănâncă,
+// Caută în listă lucrul cel mai apropiat de creatura c, în raza ei de vedere.
+// Întoarce poziția lui în listă (sau -1 dacă nu vede nimic) și lasă în
+// gasitDx, gasitDy, gasitD2 distanța până la el (D2 = pătratul distanței, e mai rapid).
+// Distanțele țin cont că lumea „se închide” pe margini.
+let gasitDx = 0;
+let gasitDy = 0;
+let gasitD2 = 0;
+
+function celMaiAproape(lista, c) {
+  let index = -1;
+  gasitD2 = c.vedere * c.vedere;
+  for (let i = 0; i < lista.length; i++) {
+    const lucru = lista[i];
+    if (lucru === c || lucru.viu === false) continue;      // nu pe ea însăși și nu pe cele moarte
+    let dx = lucru.x - c.x;
+    if (dx > JUMATATE_LATIME) dx -= LATIME_LUME; else if (dx < -JUMATATE_LATIME) dx += LATIME_LUME;
+    let dy = lucru.y - c.y;
+    if (dy > JUMATATE_INALTIME) dy -= INALTIME_LUME; else if (dy < -JUMATATE_INALTIME) dy += INALTIME_LUME;
+    const d2 = dx * dx + dy * dy;
+    if (d2 < gasitD2) { gasitD2 = d2; gasitDx = dx; gasitDy = dy; index = i; }
+  }
+  return index;
+}
+
+// Scrie în intrările creierului direcția și apropierea unui lucru văzut (sau zerouri).
+function punePerceptie(pozitie, vazut, dx, dy, d2, vedere) {
+  if (!vazut) {
+    intrari[pozitie] = 0; intrari[pozitie + 1] = 0; intrari[pozitie + 2] = 0;
+    return;
+  }
+  const d = Math.sqrt(d2) || 0.001;
+  intrari[pozitie] = dx / d;
+  intrari[pozitie + 1] = dy / d;
+  intrari[pozitie + 2] = 1 - d / vedere;
+}
+
+function scoateDinLista(lista, index) {
+  lista[index] = lista[lista.length - 1];
+  lista.pop();
+}
+
+// Un pas de simulare: apar plante, apoi fiecare creatură simte, mănâncă,
 // gândește, se mișcă, consumă energie și, eventual, moare sau se înmulțește.
 function pasSimulare() {
   const creaturi = lume.creaturi;
-  const mancare = lume.mancare;
+  const plante = lume.plante;
+  const lesuri = lume.lesuri;
 
-  // --- Mâncarea apare în ritm constant ---
-  lume.restMancare += MANCARE_PE_PAS;
-  while (lume.restMancare >= 1) {
-    lume.restMancare -= 1;
-    if (mancare.length < MAX_MANCARE) mancare.push(mancareNoua());
+  // --- Plantele apar în ritmul anotimpului ---
+  lume.restPlante += PLANTE_PE_PAS * hranaAnotimp(lume.pas);
+  while (lume.restPlante >= 1) {
+    lume.restPlante -= 1;
+    if (plante.length < MAX_PLANTE) plante.push(plantaNoua());
+  }
+
+  // --- Leșurile vechi dispar ---
+  for (let i = lesuri.length - 1; i >= 0; i--) {
+    lesuri[i].varsta += 1;
+    if (lesuri[i].varsta > DURATA_LES) scoateDinLista(lesuri, i);
   }
 
   const numar = creaturi.length;
@@ -448,76 +585,61 @@ function pasSimulare() {
 
   for (let n = 0; n < numar; n++) {
     const c = creaturi[n];
-    if (!c.viu) continue;                    // a fost mâncată mai devreme, în acest pas
+    if (!c.viu) continue;                    // a fost ucisă mai devreme, în acest pas
 
-    // --- 1. Simțuri: cea mai apropiată mâncare din raza de vedere ---
-    // (distanțele țin cont că lumea „se închide” pe margini)
-    let indexMancare = -1;
-    let mDx = 0;
-    let mDy = 0;
-    let mDistanta2 = c.vedere * c.vedere;    // lucrăm cu pătratul distanței, e mai rapid
-    for (let i = 0; i < mancare.length; i++) {
-      let dx = mancare[i].x - c.x;
-      if (dx > JUMATATE_LATIME) dx -= LATIME_LUME; else if (dx < -JUMATATE_LATIME) dx += LATIME_LUME;
-      let dy = mancare[i].y - c.y;
-      if (dy > JUMATATE_INALTIME) dy -= INALTIME_LUME; else if (dy < -JUMATATE_INALTIME) dy += INALTIME_LUME;
-      const d2 = dx * dx + dy * dy;
-      if (d2 < mDistanta2) { mDistanta2 = d2; indexMancare = i; mDx = dx; mDy = dy; }
+    // --- 1. Simțuri: cea mai apropiată plantă, leș și creatură din raza de vedere ---
+    const indexPlanta = celMaiAproape(plante, c);
+    const pDx = gasitDx, pDy = gasitDy, pD2 = gasitD2;
+    const indexLes = celMaiAproape(lesuri, c);
+    const lDx = gasitDx, lDy = gasitDy, lD2 = gasitD2;
+    const indexVecina = celMaiAproape(creaturi, c);
+    const vDx = gasitDx, vDy = gasitDy, vD2 = gasitD2;
+
+    let vedePlanta = indexPlanta >= 0;
+    let vedeLes = indexLes >= 0;
+    let vecina = indexVecina >= 0 ? creaturi[indexVecina] : null;
+
+    // --- 2. Mănâncă planta pe care o atinge (dacă o poate digera) ---
+    const atingePlanta = c.marime + RAZA_PLANTA;
+    if (vedePlanta && c.digeraPlante >= DIGESTIE_MINIMA && pD2 < atingePlanta * atingePlanta) {
+      c.energie += ENERGIE_PLANTA * c.digeraPlante;
+      scoateDinLista(plante, indexPlanta);
+      vedePlanta = false;
     }
 
-    // --- 2. Simțuri: cea mai apropiată creatură din raza de vedere ---
-    let vecina = null;
-    let vDx = 0;
-    let vDy = 0;
-    let vDistanta2 = c.vedere * c.vedere;
-    for (let i = 0; i < numar; i++) {
-      const alta = creaturi[i];
-      if (alta === c || !alta.viu) continue;
-      let dx = alta.x - c.x;
-      if (dx > JUMATATE_LATIME) dx -= LATIME_LUME; else if (dx < -JUMATATE_LATIME) dx += LATIME_LUME;
-      let dy = alta.y - c.y;
-      if (dy > JUMATATE_INALTIME) dy -= INALTIME_LUME; else if (dy < -JUMATATE_INALTIME) dy += INALTIME_LUME;
-      const d2 = dx * dx + dy * dy;
-      if (d2 < vDistanta2) { vDistanta2 = d2; vecina = alta; vDx = dx; vDy = dy; }
+    // --- 3. Mănâncă leșul pe care îl atinge (dacă poate digera carne) ---
+    const atingeLes = c.marime + RAZA_LES;
+    if (vedeLes && c.digeraCarne >= DIGESTIE_MINIMA && lD2 < atingeLes * atingeLes) {
+      c.energie += lesuri[indexLes].energie * c.digeraCarne;
+      scoateDinLista(lesuri, indexLes);
+      vedeLes = false;
     }
 
-    // --- 3. Mănâncă mâncarea pe care o atinge ---
-    const atingere = c.marime + RAZA_MANCARE;
-    if (indexMancare >= 0 && mDistanta2 < atingere * atingere) {
-      c.energie += ENERGIE_MANCARE;
-      mancare[indexMancare] = mancare[mancare.length - 1];   // scoatem bucata din listă
-      mancare.pop();
-      indexMancare = -1;
-    }
-
-    // --- 4. Opțional: mănâncă vecina, dacă e destul de mică și a ajuns peste ea ---
+    // --- 4. Opțional: un vânător își ucide și mănâncă vecina, dacă e destul de mică și a ajuns peste ea ---
     if (PRADATORI && vecina
+        && c.digeraCarne >= DIGESTIE_MINIMA
         && c.marime >= vecina.marime * RAPORT_PRADATOR
-        && vDistanta2 < c.marime * c.marime) {
-      c.energie += vecina.energie * EFICIENTA_PRADA;
+        && vD2 < c.marime * c.marime) {
+      const carne = vecina.energie * EFICIENTA_PRADA + vecina.corp;
+      c.energie += carne * c.digeraCarne;
       vecina.viu = false;
       vecina = null;
       populatie -= 1;
+      lume.ucideri += 1;
     }
 
-    // --- 5. Creierul primește ce „vede” creatura și alege direcția ---
-    if (indexMancare >= 0) {
-      const d = Math.sqrt(mDistanta2) || 0.001;
-      intrari[0] = mDx / d;
-      intrari[1] = mDy / d;
-      intrari[2] = 1 - d / c.vedere;
-    } else {
-      intrari[0] = 0; intrari[1] = 0; intrari[2] = 0;
-    }
+    // --- 5. Creierul primește ce „vede” și ce „simte” creatura ---
+    punePerceptie(0, vedePlanta, pDx, pDy, pD2, c.vedere);
+    punePerceptie(3, vedeLes, lDx, lDy, lD2, c.vedere);
+    punePerceptie(6, vecina !== null, vDx, vDy, vD2, c.vedere);
     if (vecina) {
-      const d = Math.sqrt(vDistanta2) || 0.001;
-      intrari[3] = vDx / d;
-      intrari[4] = vDy / d;
-      intrari[5] = 1 - d / c.vedere;
-      intrari[6] = limiteaza(3 * (vecina.marime - c.marime) / (vecina.marime + c.marime), -1, 1);
+      intrari[9] = limiteaza(3 * (vecina.marime - c.marime) / (vecina.marime + c.marime), -1, 1);
+      intrari[10] = 2 * vecina.dieta - 1;
     } else {
-      intrari[3] = 0; intrari[4] = 0; intrari[5] = 0; intrari[6] = 0;
+      intrari[9] = 0;
+      intrari[10] = 0;
     }
+    intrari[11] = limiteaza(2 * c.energie / PRAG_REPRODUCERE - 1, -1, 1);
     gandeste(c.adn);
 
     // Creatura se rotește spre direcția dorită, dar nu mai mult de VITEZA_ROTIRE pe pas.
@@ -526,25 +648,34 @@ function pasSimulare() {
     rotire = Math.atan2(Math.sin(rotire), Math.cos(rotire));   // drumul cel mai scurt, stânga sau dreapta
     c.directie += limiteaza(rotire, -VITEZA_ROTIRE, VITEZA_ROTIRE);
 
-    // --- 6. Mișcarea (ieșirea printr-o margine = intrarea prin cea opusă) ---
-    c.x = (c.x + Math.cos(c.directie) * c.viteza + LATIME_LUME) % LATIME_LUME;
-    c.y = (c.y + Math.sin(c.directie) * c.viteza + INALTIME_LUME) % INALTIME_LUME;
+    // A treia ieșire, adusă între 0 și 1, spune câtă din viteza maximă folosește.
+    c.vitezaFolosita = c.viteza / (1 + Math.exp(-iesiri[2]));
 
-    // --- 7. Consumul de energie; la zero, creatura moare ---
-    c.energie -= c.consum;
+    // --- 6. Mișcarea ---
+    c.x = infasoara(c.x + Math.cos(c.directie) * c.vitezaFolosita, LATIME_LUME);
+    c.y = infasoara(c.y + Math.sin(c.directie) * c.vitezaFolosita, INALTIME_LUME);
+
+    // --- 7. Consumul de energie; la zero, creatura moare și lasă un leș ---
+    c.energie -= c.consumFix + c.costMiscare * c.vitezaFolosita * c.vitezaFolosita;
     if (c.energie <= 0) {
       c.viu = false;
       populatie -= 1;
+      if (lesuri.length < MAX_LESURI) {
+        lesuri.push({ x: c.x, y: c.y, energie: c.corp, varsta: 0 });
+      }
       continue;
     }
 
-    // --- 8. Reproducerea: copilul primește ADN-ul părintelui, cu mici mutații ---
-    if (c.energie >= PRAG_REPRODUCERE && populatie < MAX_CREATURI) {
-      c.energie /= 2;                         // părintele împarte energia cu puiul
+    // --- 8. Reproducerea: puiul primește ADN-ul părintelui, cu mici mutații ---
+    // Părintele plătește corpul puiului, apoi împarte cu el energia rămasă.
+    if (c.energie >= PRAG_REPRODUCERE + c.corp && populatie < MAX_CREATURI) {
+      const adnCopil = muteazaADN(c.adn);
+      const corpCopil = VALOARE_CORP * adnCopil[GENA_MARIME] * adnCopil[GENA_MARIME];
+      c.energie = (c.energie - corpCopil) / 2;
       const copil = creeazaCreatura(
-        muteazaADN(c.adn),
-        (c.x + intre(-2, 2) * c.marime + LATIME_LUME) % LATIME_LUME,
-        (c.y + intre(-2, 2) * c.marime + INALTIME_LUME) % INALTIME_LUME,
+        adnCopil,
+        infasoara(c.x + intre(-2, 2) * c.marime, LATIME_LUME),
+        infasoara(c.y + intre(-2, 2) * c.marime, INALTIME_LUME),
         c.energie,
         c.generatie + 1
       );
@@ -571,21 +702,33 @@ function pasSimulare() {
 function calculeazaStatistici() {
   const numar = lume.creaturi.length;
   let viteza = 0;
+  let vitezaFolosita = 0;
   let marime = 0;
   let vedere = 0;
+  let dieta = 0;
+  let vanatori = 0;
   for (const c of lume.creaturi) {
     viteza += c.viteza;
+    vitezaFolosita += c.vitezaFolosita;
     marime += c.marime;
     vedere += c.vedere;
+    dieta += c.dieta;
+    if (c.digeraCarne >= DIGESTIE_MINIMA) vanatori += 1;   // pot mânca și carne
   }
   return {
     pas: lume.pas,
     creaturi: numar,
-    mancare: lume.mancare.length,
+    vanatori,
+    plante: lume.plante.length,
+    lesuri: lume.lesuri.length,
+    ucideri: lume.ucideri,
     generatieMaxima: lume.generatieMaxima,
     vitezaMedie: numar ? viteza / numar : 0,
+    vitezaFolosita: numar ? vitezaFolosita / numar : 0,
     marimeMedie: numar ? marime / numar : 0,
     vedereMedie: numar ? vedere / numar : 0,
+    dietaMedie: numar ? dieta / numar : 0,
+    hranaAnotimp: hranaAnotimp(lume.pas),
   };
 }
 
@@ -596,19 +739,26 @@ function numarCSV(valoare, zecimale) {
 
 // Câte un rând pentru fiecare moment înregistrat, de la începutul lumii până acum.
 function construiesteCSV() {
-  const randuri = [
-    ['pas', 'secunde', 'creaturi', 'mancare', 'generatie_maxima', 'viteza_medie', 'marime_medie', 'vedere_medie'],
-  ];
+  const randuri = [[
+    'pas', 'secunde', 'creaturi', 'vanatori', 'plante', 'lesuri', 'ucideri', 'generatie_maxima',
+    'viteza_medie', 'viteza_folosita', 'marime_medie', 'vedere_medie', 'dieta_medie', 'hrana_anotimp',
+  ]];
   for (const s of lume.statistici) {
     randuri.push([
       s.pas,
       numarCSV(s.pas / PASI_PE_SECUNDA, 1),
       s.creaturi,
-      s.mancare,
+      s.vanatori,
+      s.plante,
+      s.lesuri,
+      s.ucideri,
       s.generatieMaxima,
       numarCSV(s.vitezaMedie, 3),
+      numarCSV(s.vitezaFolosita, 3),
       numarCSV(s.marimeMedie, 3),
       numarCSV(s.vedereMedie, 2),
+      numarCSV(s.dietaMedie, 3),
+      numarCSV(s.hranaAnotimp, 2),
     ]);
   }
   return randuri.map((rand) => rand.join(CSV_SEPARATOR)).join('\n') + '\n';
@@ -622,11 +772,14 @@ const el = {
   panza: document.getElementById('panza'),
   sfarsit: document.getElementById('sfarsit'),
   creaturi: document.getElementById('st-creaturi'),
+  vanatori: document.getElementById('st-vanatori'),
   generatie: document.getElementById('st-generatie'),
-  mancare: document.getElementById('st-mancare'),
   viteza: document.getElementById('st-viteza'),
   marime: document.getElementById('st-marime'),
   vedere: document.getElementById('st-vedere'),
+  dieta: document.getElementById('st-dieta'),
+  plante: document.getElementById('st-plante'),
+  anotimp: document.getElementById('st-anotimp'),
   pauza: document.getElementById('pauza'),
   alegeViteza: document.getElementById('viteza'),
   reporneste: document.getElementById('reporneste'),
@@ -652,7 +805,9 @@ function deseneaza() {
   // Culorile vin din temă (luminoasă sau întunecată).
   const stil = getComputedStyle(el.panza);
   const culoareLume = stil.getPropertyValue('--lume').trim();
+  const culoareZona = stil.getPropertyValue('--zona').trim();
   const culoareHrana = stil.getPropertyValue('--hrana').trim();
+  const culoareCarne = stil.getPropertyValue('--carne').trim();
   const culoareContur = stil.getPropertyValue('--contur').trim();
   const lumina = stil.getPropertyValue('--lumina-creaturi').trim();
 
@@ -663,20 +818,44 @@ function deseneaza() {
   ctx.fillStyle = culoareLume;
   ctx.fillRect(0, 0, LATIME_LUME, INALTIME_LUME);
 
-  // Mâncarea: puncte mici.
+  // Zonele fertile: două cercuri palide, unul în altul. Le desenăm și „peste margini”,
+  // fiindcă o zonă de lângă margine continuă pe partea cealaltă a lumii.
+  ctx.fillStyle = culoareZona;
+  for (const zona of lume.zone) {
+    for (const dx of [-LATIME_LUME, 0, LATIME_LUME]) {
+      for (const dy of [-INALTIME_LUME, 0, INALTIME_LUME]) {
+        ctx.beginPath();
+        ctx.arc(zona.x + dx, zona.y + dy, RAZA_ZONA * 2, 0, 2 * Math.PI);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(zona.x + dx, zona.y + dy, RAZA_ZONA, 0, 2 * Math.PI);
+        ctx.fill();
+      }
+    }
+  }
+
+  // Plantele: puncte mici.
   ctx.fillStyle = culoareHrana;
   ctx.beginPath();
-  for (const m of lume.mancare) {
-    ctx.moveTo(m.x + RAZA_MANCARE, m.y);
-    ctx.arc(m.x, m.y, RAZA_MANCARE, 0, 2 * Math.PI);
+  for (const p of lume.plante) {
+    ctx.moveTo(p.x + RAZA_PLANTA, p.y);
+    ctx.arc(p.x, p.y, RAZA_PLANTA, 0, 2 * Math.PI);
   }
   ctx.fill();
 
+  // Leșurile: pătrate mici.
+  ctx.fillStyle = culoareCarne;
+  for (const l of lume.lesuri) {
+    ctx.fillRect(l.x - RAZA_LES, l.y - RAZA_LES, 2 * RAZA_LES, 2 * RAZA_LES);
+  }
+
   // Creaturile: un cerc de mărimea și culoarea din ADN, cu o liniuță spre direcția de mers.
-  ctx.strokeStyle = culoareContur;
-  ctx.lineWidth = 1;
+  // Cele care pot mânca și carne au contur roșu, cu atât mai gros cu cât dieta e mai carnivoră.
   for (const c of lume.creaturi) {
+    const mancaCarne = c.digeraCarne >= DIGESTIE_MINIMA;
     ctx.fillStyle = `hsl(${c.culoare.toFixed(0)}, 70%, ${lumina})`;
+    ctx.strokeStyle = mancaCarne ? culoareCarne : culoareContur;
+    ctx.lineWidth = mancaCarne ? 1 + 2.5 * c.dieta : 1;
     ctx.beginPath();
     ctx.arc(c.x, c.y, c.marime, 0, 2 * Math.PI);
     ctx.fill();
@@ -696,11 +875,14 @@ function numarAfisat(valoare, zecimale) {
 function afiseazaStatistici() {
   const s = calculeazaStatistici();
   el.creaturi.textContent = s.creaturi;
+  el.vanatori.textContent = s.vanatori;
   el.generatie.textContent = s.generatieMaxima;
-  el.mancare.textContent = s.mancare;
   el.viteza.textContent = numarAfisat(s.vitezaMedie, 2);
   el.marime.textContent = numarAfisat(s.marimeMedie, 2);
   el.vedere.textContent = numarAfisat(s.vedereMedie, 1);
+  el.dieta.textContent = `${Math.round(s.dietaMedie * 100)}%`;
+  el.plante.textContent = s.plante;
+  el.anotimp.textContent = numeAnotimp(s.pas);
   el.sfarsit.hidden = s.creaturi > 0;
 }
 
