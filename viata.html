@@ -6,8 +6,8 @@
 <title>Viață artificială</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
 <style>
-  /* Aranjare: o singură coloană — lumea (pătrată) sus, statisticile sub ea, apoi comenzile.
-     Culorile și fontul sunt cele din PWA. */
+  /* Aranjare: o singură coloană — lumea (pătrată) sus, comenzile, creatura aleasă,
+     statisticile, apoi graficele. Culorile și fontul sunt cele din PWA. */
   :root {
     --bg: #f1f5f9;
     --surface: #ffffff;
@@ -22,6 +22,15 @@
     --contur: rgba(15, 23, 42, 0.55);     /* conturul celorlalte creaturi */
     --lumina-creaturi: 48%;               /* luminozitatea culorii creaturilor */
     --val: rgba(241, 245, 249, 0.88);     /* vălul de peste hartă, la final */
+    --serie-erbivore: #257de0;            /* grafice: linia erbivorelor */
+    --serie-vanatori: #be123c;            /* grafice: linia vânătorilor (aceeași culoare ca pe hartă) */
+    --grila: #e8edf3;                     /* grafice: liniile ajutătoare */
+    --axa: #b6c2d1;                       /* grafice: linia de bază și cursorul */
+    --iarna: rgba(71, 85, 105, 0.07);     /* grafice: benzile de iarnă */
+    --contor-fond: #dfe3fb;               /* fondul barei de energie */
+    --pol-pozitiv: #257de0;               /* banda ADN: greutate pozitivă */
+    --pol-negativ: #f47230;               /* banda ADN: greutate negativă */
+    --pol-zero: #e2e8f0;                  /* banda ADN: aproape zero */
     --font-text: "DM Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
     --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", "Roboto Mono", Menlo, Consolas, monospace;
     color-scheme: light;
@@ -37,10 +46,10 @@
       --lume: #111827;
       --zona: rgba(16, 185, 129, 0.09);
       --hrana: #10b981;
-      --carne: #fb7185;
+      --carne: #eb6263;
       --contur: rgba(241, 245, 249, 0.6);
       --lumina-creaturi: 62%;
-      --val: rgba(10, 15, 30, 0.88);
+      --val: rgba(10, 15, 30, 0.88); --serie-erbivore: #338ced; --serie-vanatori: #eb6263; --grila: #1c2637; --axa: #3b4a61; --iarna: rgba(148, 163, 184, 0.09); --contor-fond: #2b2f63; --pol-pozitiv: #338ced; --pol-negativ: #e76624; --pol-zero: #283548;
       color-scheme: dark;
     }
   }
@@ -54,10 +63,10 @@
     --lume: #111827;
     --zona: rgba(16, 185, 129, 0.09);
     --hrana: #10b981;
-    --carne: #fb7185;
+    --carne: #eb6263;
     --contur: rgba(241, 245, 249, 0.6);
     --lumina-creaturi: 62%;
-    --val: rgba(10, 15, 30, 0.88);
+    --val: rgba(10, 15, 30, 0.88); --serie-erbivore: #338ced; --serie-vanatori: #eb6263; --grila: #1c2637; --axa: #3b4a61; --iarna: rgba(148, 163, 184, 0.09); --contor-fond: #2b2f63; --pol-pozitiv: #338ced; --pol-negativ: #e76624; --pol-zero: #283548;
     color-scheme: dark;
   }
 
@@ -88,7 +97,9 @@
     gap: 0.5rem;
   }
 
-  h1, p, dl, dd { margin: 0; }
+  h1, h2, p, dl, dd { margin: 0; }
+
+  h2 { font-size: 1.0625rem; font-weight: 600; line-height: 1.3; }
 
   h1 {
     font-size: 1.75rem;
@@ -109,6 +120,7 @@
     background: var(--lume);
     border: 1px solid var(--line);
     border-radius: 6px;
+    cursor: pointer;
   }
 
   .sfarsit {
@@ -176,6 +188,101 @@
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
   .nota { color: var(--muted); font-size: 0.875rem; min-height: 1.5em; }
+
+  /* --- Creatura aleasă --- */
+  .creatura, .evolutie, #creatura-goala, #creatura-detalii {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+  .sectiune-cap {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    min-height: 2.75rem;
+  }
+  .creatura-titlu { display: flex; align-items: center; gap: 0.5rem; font-weight: 600; }
+  .creatura-culoare {
+    flex: none;
+    width: 1.1rem;
+    height: 1.1rem;
+    border-radius: 50%;
+    background: hsl(var(--nuanta, 0), 70%, var(--lumina-creaturi));
+    border: 1px solid var(--contur);
+  }
+  .creatura-culoare.vanator { border: 3px solid var(--carne); }
+
+  /* Bara de energie: cât mai are până poate face un pui. */
+  .contor-rand { display: flex; flex-direction: column; gap: 0.3rem; }
+  .contor { height: 8px; border-radius: 4px; background: var(--contor-fond); overflow: hidden; }
+  .contor span { display: block; width: 0; height: 100%; border-radius: 4px; background: var(--accent); }
+
+  .statistici.mici dd { font-size: 1.0625rem; }
+
+  .adn-bloc { display: flex; flex-direction: column; gap: 0.4rem; }
+  .adn { display: block; width: 100%; height: 1.25rem; border-radius: 3px; image-rendering: pixelated; }
+  .mostra { display: inline-block; width: 0.7em; height: 0.7em; border-radius: 2px; }
+  .mostra-pozitiv { background: var(--pol-pozitiv); }
+  .mostra-zero { background: var(--pol-zero); }
+  .mostra-negativ { background: var(--pol-negativ); }
+
+  /* --- Graficele --- */
+  .grafice-cadru {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 0.75rem 0.75rem 0.5rem;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+  }
+  .grafice-legenda {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 1rem;
+    color: var(--muted);
+    font-size: 0.8125rem;
+  }
+  .legenda-serie { display: inline-flex; align-items: center; gap: 0.4rem; color: var(--fg); }
+  .grafice-moment { margin-left: auto; font-variant-numeric: tabular-nums; }
+
+  /* Cheia unei serii: o liniuță în culoarea ei. Textul rămâne în culoarea textului. */
+  .cheie { flex: none; display: inline-block; width: 14px; height: 2px; border-radius: 1px; }
+  .cheie-erbivore { background: var(--serie-erbivore); }
+  .cheie-vanatori { background: var(--serie-vanatori); }
+
+  #grafice-lista { display: flex; flex-direction: column; gap: 0.25rem; touch-action: pan-y; }
+  .grafic-cap {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.75rem;
+    font-size: 0.8125rem;
+  }
+  .grafic-titlu { font-weight: 600; }
+  .grafic-valori {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+  .grafic-valori .cheie + span { margin-right: 0.4rem; }
+
+  .grafic-desen { display: block; width: 100%; overflow: visible; }
+  .grafic-desen .iarna { fill: var(--iarna); }
+  .grafic-desen .grila { stroke: var(--grila); stroke-width: 1; }
+  .grafic-desen .axa, .grafic-desen .cursor { stroke: var(--axa); stroke-width: 1; }
+  .grafic-desen .tic { fill: var(--muted); font: 400 10px var(--font-text); font-variant-numeric: tabular-nums; }
+  .grafic-desen .linie { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .grafic-desen .linie.erbivore { stroke: var(--serie-erbivore); }
+  .grafic-desen .linie.vanatori { stroke: var(--serie-vanatori); }
+  .grafic-desen .punct { stroke: var(--surface); stroke-width: 2; }
+  .grafic-desen .punct.erbivore { fill: var(--serie-erbivore); }
+  .grafic-desen .punct.vanatori { fill: var(--serie-vanatori); }
 </style>
 
 </head>
@@ -194,18 +301,6 @@
     <p class="legenda">Punctele verzi sunt plante, iar petele verzui sunt zonele fertile. Pătratele roșii sunt leșuri. Culoarea unei creaturi se moștenește. Conturul roșu arată un vânător, adică o creatură care mănâncă și carne: cu cât e mai gros, cu atât mai multă.</p>
   </section>
 
-  <dl class="statistici">
-    <div><dt>Creaturi</dt><dd id="st-creaturi">0</dd></div>
-    <div><dt>Vânători</dt><dd id="st-vanatori">0</dd></div>
-    <div><dt>Generația maximă</dt><dd id="st-generatie">0</dd></div>
-    <div><dt>Viteză medie</dt><dd id="st-viteza">0</dd></div>
-    <div><dt>Mărime medie</dt><dd id="st-marime">0</dd></div>
-    <div><dt>Vedere medie</dt><dd id="st-vedere">0</dd></div>
-    <div><dt>Carne în dietă</dt><dd id="st-dieta">0%</dd></div>
-    <div><dt>Plante</dt><dd id="st-plante">0</dd></div>
-    <div><dt>Anotimp</dt><dd id="st-anotimp">—</dd></div>
-  </dl>
-
   <div class="comenzi">
     <button class="principal" id="pauza" type="button">Pauză</button>
     <label class="camp-viteza" for="viteza">Viteză
@@ -222,6 +317,78 @@
     <button id="csv" type="button">Descarcă CSV</button>
   </div>
   <p class="nota" id="nota" role="status"></p>
+
+  <section class="creatura" aria-labelledby="titlu-creatura">
+    <div class="sectiune-cap">
+      <h2 id="titlu-creatura">Creatura aleasă</h2>
+      <button id="renunta" type="button" hidden>Renunță</button>
+    </div>
+    <div id="creatura-goala">
+      <p class="legenda">Atinge o creatură pe hartă ca să-i vezi ADN-ul și să-i urmărești urmașii. E mai ușor pe pauză. Sau alege una la întâmplare:</p>
+      <div class="comenzi">
+        <button id="alege-erbivor" type="button">Un erbivor</button>
+        <button id="alege-vanator" type="button">Un vânător</button>
+      </div>
+      <p class="nota" id="nota-alegere" role="status"></p>
+    </div>
+    <div id="creatura-detalii" hidden>
+      <p class="creatura-titlu"><span class="creatura-culoare" id="cr-culoare"></span><span id="cr-rezumat"></span></p>
+      <div class="contor-rand" id="cr-energie-rand">
+        <div class="contor" id="cr-contor" role="meter" aria-labelledby="cr-energie-text" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="cr-contor-plin"></span></div>
+        <p class="legenda" id="cr-energie-text"></p>
+      </div>
+      <p class="legenda" id="cr-soarta" hidden></p>
+      <dl class="statistici mici">
+        <div><dt>Mărime</dt><dd id="cr-marime"></dd></div>
+        <div><dt>Viteză maximă</dt><dd id="cr-viteza"></dd></div>
+        <div><dt>Vedere</dt><dd id="cr-vedere"></dd></div>
+        <div><dt>Scoate din plante</dt><dd id="cr-plante"></dd></div>
+        <div><dt>Scoate din carne</dt><dd id="cr-carne"></dd></div>
+        <div><dt>A vânat</dt><dd id="cr-vanate"></dd></div>
+        <div><dt>Pui</dt><dd id="cr-pui"></dd></div>
+        <div><dt>Urmași în viață</dt><dd id="cr-urmasi"></dd></div>
+        <div><dt>Vârstă</dt><dd id="cr-varsta"></dd></div>
+      </dl>
+      <div class="adn-bloc">
+        <canvas class="adn" id="cr-adn" role="img" aria-label="Creierul creaturii: greutățile rețelei neuronale, desenate ca o bandă de dungi colorate"></canvas>
+        <p class="legenda">Creierul din ADN: <span id="cr-greutati"></span> de greutăți, câte o dungă pentru fiecare. <span class="mostra mostra-pozitiv"></span> pozitivă, <span class="mostra mostra-zero"></span> aproape zero, <span class="mostra mostra-negativ"></span> negativă. Rudele apropiate au benzi aproape la fel. Pe hartă, creatura aleasă are un inel gros și cercul razei de vedere, iar urmașii ei au un inel subțire.</p>
+      </div>
+    </div>
+  </section>
+
+  <dl class="statistici">
+    <div><dt>Creaturi</dt><dd id="st-creaturi">0</dd></div>
+    <div><dt>Vânători</dt><dd id="st-vanatori">0</dd></div>
+    <div><dt>Generația maximă</dt><dd id="st-generatie">0</dd></div>
+    <div><dt>Viteză medie</dt><dd id="st-viteza">0</dd></div>
+    <div><dt>Mărime medie</dt><dd id="st-marime">0</dd></div>
+    <div><dt>Vedere medie</dt><dd id="st-vedere">0</dd></div>
+    <div><dt>Carne în dietă</dt><dd id="st-dieta">0%</dd></div>
+    <div><dt>Plante</dt><dd id="st-plante">0</dd></div>
+    <div><dt>Anotimp</dt><dd id="st-anotimp">—</dd></div>
+  </dl>
+
+  <section class="evolutie" aria-labelledby="titlu-evolutie">
+    <div class="sectiune-cap">
+      <h2 id="titlu-evolutie">Evoluția în timp</h2>
+      <label class="camp-viteza" for="perioada">Perioadă
+        <select id="perioada">
+          <option value="0" selected>Toată istoria</option>
+          <option value="10">Ultimii 10 ani</option>
+          <option value="3">Ultimii 3 ani</option>
+        </select>
+      </label>
+    </div>
+    <div class="grafice-cadru" id="grafice" tabindex="0" role="group" aria-label="Grafice în timp, pentru erbivore și vânători: populație, mărime, viteză maximă, vedere și carne în dietă. Săgețile stânga și dreapta mută cursorul.">
+      <div class="grafice-legenda">
+        <span class="legenda-serie"><span class="cheie cheie-erbivore"></span>Erbivore</span>
+        <span class="legenda-serie"><span class="cheie cheie-vanatori"></span>Vânători</span>
+        <span class="grafice-moment" id="moment"></span>
+      </div>
+      <div id="grafice-lista"></div>
+    </div>
+    <p class="legenda">Un an înseamnă un ciclu complet de anotimpuri; benzile gri sunt iernile. Treci cu degetul sau cu mausul peste grafice ca să citești valorile dintr-un anumit moment. Aceleași date sunt în fișierul CSV.</p>
+  </section>
 </main>
 
 <script>
@@ -451,6 +618,12 @@ function creeazaCreatura(adn, x, y, energie, generatie) {
     energie,
     generatie,
     viu: true,
+    nascuta: lume.pas,     // pasul la care s-a născut
+    moartaLa: -1,          // pasul la care a murit (-1 = trăiește)
+    cauzaMortii: '',       // 'foame' sau 'vanata'
+    pui: 0,                // câți pui a făcut
+    vanate: 0,             // câte creaturi a vânat
+    urmarita: false,       // true pentru creatura aleasă pe hartă și pentru urmașii ei
     corp: VALOARE_CORP * marime * marime,   // energia din corp: plătită la naștere, rămâne în leș la moarte
     // Ce plătește la fiecare pas orice ar face: depinde doar de ADN, deci îl calculăm o singură dată.
     consumFix: COST_METABOLISM * marime * marime + COST_VEDERE * vedere + COST_REPAUS * costVitezaMaxima,
@@ -486,8 +659,10 @@ function plantaNoua() {
 }
 
 let lume = null;
+let aleasa = null;         // creatura aleasă pe hartă (null = niciuna)
 
 function lumeNoua() {
+  aleasa = null;
   lume = {
     pas: 0,
     zone: [],              // centrele zonelor fertile
@@ -623,9 +798,12 @@ function pasSimulare() {
       const carne = vecina.energie * EFICIENTA_PRADA + vecina.corp;
       c.energie += carne * c.digeraCarne;
       vecina.viu = false;
+      vecina.moartaLa = lume.pas;
+      vecina.cauzaMortii = 'vanata';
       vecina = null;
       populatie -= 1;
       lume.ucideri += 1;
+      c.vanate += 1;
     }
 
     // --- 5. Creierul primește ce „vede” și ce „simte” creatura ---
@@ -659,6 +837,8 @@ function pasSimulare() {
     c.energie -= c.consumFix + c.costMiscare * c.vitezaFolosita * c.vitezaFolosita;
     if (c.energie <= 0) {
       c.viu = false;
+      c.moartaLa = lume.pas;
+      c.cauzaMortii = 'foame';
       populatie -= 1;
       if (lesuri.length < MAX_LESURI) {
         lesuri.push({ x: c.x, y: c.y, energie: c.corp, varsta: 0 });
@@ -679,6 +859,8 @@ function pasSimulare() {
         c.energie,
         c.generatie + 1
       );
+      copil.urmarita = c.urmarita;            // urmașii creaturii alese rămân marcați
+      c.pui += 1;
       nouNascuti.push(copil);
       populatie += 1;
       if (copil.generatie > lume.generatieMaxima) lume.generatieMaxima = copil.generatie;
@@ -699,6 +881,11 @@ function pasSimulare() {
 // STATISTICI ȘI CSV
 // ============================================================
 
+// O creatură e numărată ca vânător dacă poate digera carne (deci poate și vâna).
+function esteVanator(c) {
+  return c.digeraCarne >= DIGESTIE_MINIMA;
+}
+
 function calculeazaStatistici() {
   const numar = lume.creaturi.length;
   let viteza = 0;
@@ -706,19 +893,32 @@ function calculeazaStatistici() {
   let marime = 0;
   let vedere = 0;
   let dieta = 0;
-  let vanatori = 0;
+  // Aceleași sume, separat pentru erbivore (grupa 0) și pentru vânători (grupa 1).
+  const grupe = [
+    { numar: 0, viteza: 0, marime: 0, vedere: 0, dieta: 0 },
+    { numar: 0, viteza: 0, marime: 0, vedere: 0, dieta: 0 },
+  ];
   for (const c of lume.creaturi) {
     viteza += c.viteza;
     vitezaFolosita += c.vitezaFolosita;
     marime += c.marime;
     vedere += c.vedere;
     dieta += c.dieta;
-    if (c.digeraCarne >= DIGESTIE_MINIMA) vanatori += 1;   // pot mânca și carne
+    const grupa = grupe[esteVanator(c) ? 1 : 0];
+    grupa.numar += 1;
+    grupa.viteza += c.viteza;
+    grupa.marime += c.marime;
+    grupa.vedere += c.vedere;
+    grupa.dieta += c.dieta;
   }
+  // Media unei grupe goale nu există: o notăm cu null.
+  const medie = (suma, cate) => (cate ? suma / cate : null);
+  const [erbivore, vanatori] = grupe;
   return {
     pas: lume.pas,
     creaturi: numar,
-    vanatori,
+    erbivore: erbivore.numar,
+    vanatori: vanatori.numar,
     plante: lume.plante.length,
     lesuri: lume.lesuri.length,
     ucideri: lume.ucideri,
@@ -729,10 +929,19 @@ function calculeazaStatistici() {
     vedereMedie: numar ? vedere / numar : 0,
     dietaMedie: numar ? dieta / numar : 0,
     hranaAnotimp: hranaAnotimp(lume.pas),
+    marimeErbivore: medie(erbivore.marime, erbivore.numar),
+    marimeVanatori: medie(vanatori.marime, vanatori.numar),
+    vitezaErbivore: medie(erbivore.viteza, erbivore.numar),
+    vitezaVanatori: medie(vanatori.viteza, vanatori.numar),
+    vedereErbivore: medie(erbivore.vedere, erbivore.numar),
+    vedereVanatori: medie(vanatori.vedere, vanatori.numar),
+    dietaErbivore: medie(erbivore.dieta, erbivore.numar),
+    dietaVanatori: medie(vanatori.dieta, vanatori.numar),
   };
 }
 
 function numarCSV(valoare, zecimale) {
+  if (valoare === null) return '';            // grupă goală: celula rămâne liberă
   const text = valoare.toFixed(zecimale);
   return CSV_VIRGULA_ZECIMALA ? text.replace('.', ',') : text;
 }
@@ -740,14 +949,17 @@ function numarCSV(valoare, zecimale) {
 // Câte un rând pentru fiecare moment înregistrat, de la începutul lumii până acum.
 function construiesteCSV() {
   const randuri = [[
-    'pas', 'secunde', 'creaturi', 'vanatori', 'plante', 'lesuri', 'ucideri', 'generatie_maxima',
+    'pas', 'secunde', 'creaturi', 'erbivore', 'vanatori', 'plante', 'lesuri', 'ucideri', 'generatie_maxima',
     'viteza_medie', 'viteza_folosita', 'marime_medie', 'vedere_medie', 'dieta_medie', 'hrana_anotimp',
+    'marime_erbivore', 'marime_vanatori', 'viteza_erbivore', 'viteza_vanatori',
+    'vedere_erbivore', 'vedere_vanatori', 'dieta_erbivore', 'dieta_vanatori',
   ]];
   for (const s of lume.statistici) {
     randuri.push([
       s.pas,
       numarCSV(s.pas / PASI_PE_SECUNDA, 1),
       s.creaturi,
+      s.erbivore,
       s.vanatori,
       s.plante,
       s.lesuri,
@@ -759,6 +971,14 @@ function construiesteCSV() {
       numarCSV(s.vedereMedie, 2),
       numarCSV(s.dietaMedie, 3),
       numarCSV(s.hranaAnotimp, 2),
+      numarCSV(s.marimeErbivore, 3),
+      numarCSV(s.marimeVanatori, 3),
+      numarCSV(s.vitezaErbivore, 3),
+      numarCSV(s.vitezaVanatori, 3),
+      numarCSV(s.vedereErbivore, 2),
+      numarCSV(s.vedereVanatori, 2),
+      numarCSV(s.dietaErbivore, 3),
+      numarCSV(s.dietaVanatori, 3),
     ]);
   }
   return randuri.map((rand) => rand.join(CSV_SEPARATOR)).join('\n') + '\n';
@@ -785,6 +1005,36 @@ const el = {
   reporneste: document.getElementById('reporneste'),
   csv: document.getElementById('csv'),
   nota: document.getElementById('nota'),
+  // creatura aleasă
+  renunta: document.getElementById('renunta'),
+  creaturaGoala: document.getElementById('creatura-goala'),
+  creaturaDetalii: document.getElementById('creatura-detalii'),
+  alegeErbivor: document.getElementById('alege-erbivor'),
+  alegeVanator: document.getElementById('alege-vanator'),
+  notaAlegere: document.getElementById('nota-alegere'),
+  crCuloare: document.getElementById('cr-culoare'),
+  crRezumat: document.getElementById('cr-rezumat'),
+  crEnergieRand: document.getElementById('cr-energie-rand'),
+  crContor: document.getElementById('cr-contor'),
+  crContorPlin: document.getElementById('cr-contor-plin'),
+  crEnergieText: document.getElementById('cr-energie-text'),
+  crSoarta: document.getElementById('cr-soarta'),
+  crMarime: document.getElementById('cr-marime'),
+  crViteza: document.getElementById('cr-viteza'),
+  crVedere: document.getElementById('cr-vedere'),
+  crPlante: document.getElementById('cr-plante'),
+  crCarne: document.getElementById('cr-carne'),
+  crVanate: document.getElementById('cr-vanate'),
+  crPui: document.getElementById('cr-pui'),
+  crUrmasi: document.getElementById('cr-urmasi'),
+  crVarsta: document.getElementById('cr-varsta'),
+  crAdn: document.getElementById('cr-adn'),
+  crGreutati: document.getElementById('cr-greutati'),
+  // graficele
+  perioada: document.getElementById('perioada'),
+  grafice: document.getElementById('grafice'),
+  graficeLista: document.getElementById('grafice-lista'),
+  moment: document.getElementById('moment'),
 };
 const ctx = el.panza.getContext('2d');
 
@@ -809,6 +1059,7 @@ function deseneaza() {
   const culoareHrana = stil.getPropertyValue('--hrana').trim();
   const culoareCarne = stil.getPropertyValue('--carne').trim();
   const culoareContur = stil.getPropertyValue('--contur').trim();
+  const culoareText = stil.getPropertyValue('--fg').trim();
   const lumina = stil.getPropertyValue('--lumina-creaturi').trim();
 
   // De aici încolo desenăm direct în unitățile lumii.
@@ -863,6 +1114,26 @@ function deseneaza() {
     ctx.lineTo(c.x + Math.cos(c.directie) * c.marime, c.y + Math.sin(c.directie) * c.marime);
     ctx.stroke();
   }
+
+  // Creatura aleasă are un inel gros și cercul razei de vedere; urmașii ei, un inel subțire.
+  ctx.strokeStyle = culoareText;
+  for (const c of lume.creaturi) {
+    if (!c.urmarita) continue;
+    const eCeaAleasa = c === aleasa;
+    ctx.lineWidth = eCeaAleasa ? 2 : 1;
+    ctx.globalAlpha = eCeaAleasa ? 1 : 0.7;
+    ctx.beginPath();
+    ctx.arc(c.x, c.y, c.marime + (eCeaAleasa ? 5 : 3), 0, 2 * Math.PI);
+    ctx.stroke();
+    if (eCeaAleasa) {
+      ctx.lineWidth = 1;
+      ctx.globalAlpha = 0.3;
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, c.vedere, 0, 2 * Math.PI);
+      ctx.stroke();
+    }
+  }
+  ctx.globalAlpha = 1;
 }
 
 function numarAfisat(valoare, zecimale) {
@@ -885,6 +1156,418 @@ function afiseazaStatistici() {
   el.anotimp.textContent = numeAnotimp(s.pas);
   el.sfarsit.hidden = s.creaturi > 0;
 }
+
+// ============================================================
+// CREATURA ALEASĂ
+// O atingere pe hartă alege creatura cea mai apropiată. Ea și urmașii ei
+// (cei născuți după alegere) rămân marcați pe hartă cu câte un inel.
+// ============================================================
+
+function alege(creatura) {
+  for (const c of lume.creaturi) c.urmarita = false;      // uităm urmașii alegerii dinainte
+  aleasa = creatura;
+  if (creatura) {
+    creatura.urmarita = true;
+    deseneazaADN(creatura);
+  }
+  el.notaAlegere.textContent = '';
+  trebuieDesenat = true;
+  afiseazaCreatura();
+}
+
+function alegeLaIntamplare(vanator) {
+  const grup = lume.creaturi.filter((c) => esteVanator(c) === vanator);
+  if (grup.length === 0) {
+    el.notaAlegere.textContent = vanator ? 'Acum nu există niciun vânător.' : 'Acum nu există niciun erbivor.';
+    return;
+  }
+  alege(grup[Math.floor(Math.random() * grup.length)]);
+}
+
+// Atingerea hărții: căutăm creatura cu marginea cea mai apropiată de deget,
+// la cel mult 22 de pixeli. Dacă nu e niciuna, renunțăm la alegere.
+el.panza.addEventListener('click', (eveniment) => {
+  const cadruPanza = el.panza.getBoundingClientRect();
+  const pixeliPeUnitate = cadruPanza.width / LATIME_LUME;
+  const x = (eveniment.clientX - cadruPanza.left) / pixeliPeUnitate;
+  const y = (eveniment.clientY - cadruPanza.top) / pixeliPeUnitate;
+
+  let gasita = null;
+  let ceaMaiMica = 22 / pixeliPeUnitate;
+  for (const c of lume.creaturi) {
+    let dx = c.x - x;
+    if (dx > JUMATATE_LATIME) dx -= LATIME_LUME; else if (dx < -JUMATATE_LATIME) dx += LATIME_LUME;
+    let dy = c.y - y;
+    if (dy > JUMATATE_INALTIME) dy -= INALTIME_LUME; else if (dy < -JUMATATE_INALTIME) dy += INALTIME_LUME;
+    const distanta = Math.sqrt(dx * dx + dy * dy) - c.marime;      // până la marginea corpului
+    if (distanta < ceaMaiMica) { ceaMaiMica = distanta; gasita = c; }
+  }
+  alege(gasita);
+});
+
+el.alegeErbivor.addEventListener('click', () => alegeLaIntamplare(false));
+el.alegeVanator.addEventListener('click', () => alegeLaIntamplare(true));
+el.renunta.addEventListener('click', () => alege(null));
+
+// Transformă o culoare scrisă „#rrggbb” în trei numere (roșu, verde, albastru).
+function culoareInNumere(text) {
+  const numar = parseInt(text.trim().slice(1), 16);
+  return [(numar >> 16) & 255, (numar >> 8) & 255, numar & 255];
+}
+
+// Banda ADN: câte o dungă pentru fiecare greutate din creier.
+// Culoarea arată semnul greutății, iar tăria culorii arată cât de mare e.
+function deseneazaADN(c) {
+  const stil = getComputedStyle(el.crAdn);
+  const pozitiv = culoareInNumere(stil.getPropertyValue('--pol-pozitiv'));
+  const negativ = culoareInNumere(stil.getPropertyValue('--pol-negativ'));
+  const zero = culoareInNumere(stil.getPropertyValue('--pol-zero'));
+
+  const latimeDunga = 4;
+  el.crAdn.width = N_GREUTATI * latimeDunga;
+  el.crAdn.height = 16;
+  const desen = el.crAdn.getContext('2d');
+  for (let i = 0; i < N_GREUTATI; i++) {
+    const greutate = c.adn[TRASATURI.length + i];
+    const tarie = Math.min(1, Math.abs(greutate) / 2);       // de la 2 în sus, culoarea e deplină
+    const pol = greutate >= 0 ? pozitiv : negativ;
+    const amestec = zero.map((z, k) => Math.round(z + (pol[k] - z) * tarie));
+    desen.fillStyle = `rgb(${amestec.join(', ')})`;
+    desen.fillRect(i * latimeDunga, 0, latimeDunga, 16);
+  }
+}
+
+function afiseazaCreatura() {
+  const c = aleasa;
+  el.creaturaGoala.hidden = c !== null;
+  el.creaturaDetalii.hidden = c === null;
+  el.renunta.hidden = c === null;
+  if (c === null) return;
+
+  const vanator = esteVanator(c);
+  el.crCuloare.style.setProperty('--nuanta', c.culoare.toFixed(0));
+  el.crCuloare.classList.toggle('vanator', vanator);
+  el.crRezumat.textContent = `${vanator ? 'Vânător' : 'Erbivor'}, generația ${c.generatie}`;
+
+  // Vârsta se măsoară în ani (un an = un ciclu de anotimpuri).
+  const varsta = ((c.viu ? lume.pas : c.moartaLa) - c.nascuta) / DURATA_AN;
+
+  el.crEnergieRand.hidden = !c.viu;
+  el.crSoarta.hidden = c.viu;
+  if (c.viu) {
+    const necesar = PRAG_REPRODUCERE + c.corp;
+    const procent = limiteaza(100 * c.energie / necesar, 0, 100);
+    el.crContorPlin.style.width = `${procent}%`;
+    el.crContor.setAttribute('aria-valuenow', Math.round(procent));
+    el.crEnergieText.textContent = `Energie: ${Math.round(c.energie)} din ${Math.round(necesar)} necesare pentru un pui`;
+  } else if (c.cauzaMortii === 'vanata') {
+    el.crSoarta.textContent = `A fost vânată la ${numarAfisat(varsta, 1)} ani. Urmașii ei rămân marcați pe hartă.`;
+  } else {
+    el.crSoarta.textContent = `A murit de foame la ${numarAfisat(varsta, 1)} ani. Urmașii ei rămân marcați pe hartă.`;
+  }
+
+  let urmasi = 0;
+  for (const alta of lume.creaturi) {
+    if (alta.urmarita && alta !== c) urmasi += 1;
+  }
+
+  el.crMarime.textContent = numarAfisat(c.marime, 1);
+  el.crViteza.textContent = numarAfisat(c.viteza, 2);
+  el.crVedere.textContent = numarAfisat(c.vedere, 0);
+  el.crPlante.textContent = `${Math.round(c.digeraPlante * 100)}%`;
+  el.crCarne.textContent = `${Math.round(c.digeraCarne * 100)}%`;
+  el.crVanate.textContent = c.vanate;
+  el.crPui.textContent = c.pui;
+  el.crUrmasi.textContent = urmasi;
+  el.crVarsta.textContent = `${numarAfisat(varsta, 1)} ani`;
+  el.crGreutati.textContent = N_GREUTATI;
+}
+
+// ============================================================
+// GRAFICELE
+// Cinci grafice mici, unul sub altul, cu aceeași axă a timpului (în ani).
+// Fiecare are două linii: erbivorele și vânătorii. Mărimi diferite nu stau
+// niciodată pe același grafic, fiindcă fiecare are altă scară.
+// ============================================================
+
+const SERII = ['erbivore', 'vanatori'];
+
+const GRAFICE = [
+  { titlu: 'Populație', zecimale: 0, deLaZero: true,
+    erbivore: (s) => s.erbivore,
+    vanatori: (s) => s.vanatori },
+  { titlu: 'Mărime', zecimale: 1,
+    erbivore: (s) => s.marimeErbivore,
+    vanatori: (s) => s.marimeVanatori },
+  { titlu: 'Viteză maximă', zecimale: 2,
+    erbivore: (s) => s.vitezaErbivore,
+    vanatori: (s) => s.vitezaVanatori },
+  { titlu: 'Vedere', zecimale: 0,
+    erbivore: (s) => s.vedereErbivore,
+    vanatori: (s) => s.vedereVanatori },
+  { titlu: 'Carne în dietă', zecimale: 0, sufix: '%', deLaZero: true,
+    erbivore: (s) => (s.dietaErbivore === null ? null : 100 * s.dietaErbivore),
+    vanatori: (s) => (s.dietaVanatori === null ? null : 100 * s.dietaVanatori) },
+];
+
+// Dimensiunile unui grafic, în pixeli.
+const GRAFIC_INALTIME = 72;      // zona în care se desenează liniile
+const GRAFIC_STANGA = 38;        // loc pentru cifrele de pe verticală
+const GRAFIC_DREAPTA = 10;
+const GRAFIC_SUS = 8;
+const GRAFIC_JOS = 6;
+const GRAFIC_ANI = 16;           // doar la ultimul grafic: loc pentru anii de pe orizontală
+const PUNCTE_PE_GRAFIC = 160;    // câte puncte are cel mult o linie (istoria lungă se rezumă)
+
+let cursorGrafic = null;         // unde e cursorul: 0 = marginea stângă, 1 = cea dreaptă, null = nicăieri
+let graficeDeRedesenat = true;
+let ultimulGrafic = 0;
+const partiGrafice = [];         // pentru fiecare grafic: desenul și locurile celor două valori
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function pieseSvg(nume, atribute, text) {
+  const piesa = document.createElementNS(SVG_NS, nume);
+  for (const cheie of Object.keys(atribute)) piesa.setAttribute(cheie, atribute[cheie]);
+  if (text !== undefined) piesa.textContent = text;
+  return piesa;
+}
+
+// Construiește o singură dată scheletul fiecărui grafic: titlu, valori și desen.
+function pregatesteGrafice() {
+  for (const g of GRAFICE) {
+    const bloc = document.createElement('div');
+    const cap = document.createElement('div');
+    cap.className = 'grafic-cap';
+
+    const titlu = document.createElement('span');
+    titlu.className = 'grafic-titlu';
+    titlu.textContent = g.titlu;
+
+    const valori = document.createElement('span');
+    valori.className = 'grafic-valori';
+    const locuri = [];
+    for (const serie of SERII) {
+      const cheie = document.createElement('span');
+      cheie.className = `cheie cheie-${serie}`;
+      const loc = document.createElement('span');
+      valori.append(cheie, loc);
+      locuri.push(loc);
+    }
+
+    const desen = pieseSvg('svg', { class: 'grafic-desen', role: 'img' });
+    cap.append(titlu, valori);
+    bloc.append(cap, desen);
+    el.graficeLista.appendChild(bloc);
+    partiGrafice.push({ desen, locuri });
+  }
+}
+
+// Un pas „rotund” (1, 2, 5, 10, 20...) pentru liniile ajutătoare, astfel încât
+// intervalul să fie împărțit în cam atâtea bucăți câte spune „tinta”.
+function pasFrumos(interval, tinta) {
+  const brut = interval / tinta;
+  if (!(brut > 0)) return 1;
+  const putere = Math.pow(10, Math.floor(Math.log10(brut)));
+  const rest = brut / putere;
+  return (rest <= 1 ? 1 : rest <= 2 ? 2 : rest <= 5 ? 5 : 10) * putere;
+}
+
+function zecimalePentru(pas) {
+  return pas >= 1 ? 0 : Math.ceil(-Math.log10(pas) - 1e-9);
+}
+
+function medieFaraGoluri(randuri, citeste) {
+  let suma = 0;
+  let cate = 0;
+  for (const rand of randuri) {
+    const valoare = citeste(rand);
+    if (valoare !== null) { suma += valoare; cate += 1; }
+  }
+  return cate ? suma / cate : null;
+}
+
+// Alege rândurile din perioada cerută și le rezumă în cel mult PUNCTE_PE_GRAFIC puncte
+// (fiecare punct = media câtorva rânduri vecine).
+function punctePentruGrafice() {
+  const randuri = lume.statistici;
+  const sfarsit = Math.max(randuri[randuri.length - 1].pas, DURATA_AN / 4);
+  const ani = Number(el.perioada.value);
+  const inceput = ani > 0 ? Math.max(0, sfarsit - ani * DURATA_AN) : 0;
+
+  let prim = randuri.length - 1;
+  while (prim > 0 && randuri[prim - 1].pas >= inceput) prim -= 1;
+
+  const peGrup = Math.max(1, Math.ceil((randuri.length - prim) / PUNCTE_PE_GRAFIC));
+  const puncte = [];
+  for (let i = prim; i < randuri.length; i += peGrup) {
+    const grup = randuri.slice(i, i + peGrup);
+    puncte.push({
+      pas: medieFaraGoluri(grup, (s) => s.pas),
+      valori: GRAFICE.map((g) => SERII.map((serie) => medieFaraGoluri(grup, g[serie]))),
+    });
+  }
+  return { inceput, sfarsit, puncte };
+}
+
+function valoareAfisata(g, valoare) {
+  return valoare === null ? '—' : numarAfisat(valoare, g.zecimale) + (g.sufix || '');
+}
+
+function deseneazaGrafice() {
+  const latime = el.graficeLista.clientWidth;
+  if (latime < 120) return;
+
+  const { inceput, sfarsit, puncte } = punctePentruGrafice();
+  const dreapta = latime - GRAFIC_DREAPTA;
+  const x = (pas) => GRAFIC_STANGA + (pas - inceput) / (sfarsit - inceput) * (dreapta - GRAFIC_STANGA);
+
+  // Punctul de sub cursor (dacă e vreun cursor) și punctul ale cărui valori le scriem.
+  let subCursor = null;
+  if (cursorGrafic !== null) {
+    const pasCautat = inceput + cursorGrafic * (sfarsit - inceput);
+    for (const p of puncte) {
+      if (subCursor === null || Math.abs(p.pas - pasCautat) < Math.abs(subCursor.pas - pasCautat)) subCursor = p;
+    }
+  }
+  const ultimulPunct = puncte[puncte.length - 1];
+  const citit = subCursor || ultimulPunct;
+  const anul = numarAfisat(citit.pas / DURATA_AN, 1);
+  if (!subCursor) {
+    el.moment.textContent = `Acum: anul ${anul}`;
+  } else if (AMPLITUDINE_ANOTIMP === 0) {
+    el.moment.textContent = `Anul ${anul}`;
+  } else {
+    el.moment.textContent = `Anul ${anul}, ${numeAnotimp(Math.round(citit.pas))}`;
+  }
+
+  GRAFICE.forEach((g, k) => {
+    const eUltimul = k === GRAFICE.length - 1;
+    const jos = GRAFIC_SUS + GRAFIC_INALTIME;
+    const inaltime = jos + GRAFIC_JOS + (eUltimul ? GRAFIC_ANI : 0);
+
+    // Scara verticală: de la cea mai mică la cea mai mare valoare din perioadă, rotunjite frumos.
+    let min = Infinity;
+    let max = -Infinity;
+    for (const p of puncte) {
+      for (const valoare of p.valori[k]) {
+        if (valoare === null) continue;
+        if (valoare < min) min = valoare;
+        if (valoare > max) max = valoare;
+      }
+    }
+    if (min === Infinity) { min = 0; max = 1; }
+    if (g.deLaZero) min = 0;
+    if (max - min < 1e-9) max = min + 1;
+    const pasY = pasFrumos(max - min, 2);
+    const yJos = Math.floor(min / pasY + 1e-9) * pasY;
+    const ySus = Math.ceil(max / pasY - 1e-9) * pasY;
+    const y = (valoare) => jos - (valoare - yJos) / (ySus - yJos) * GRAFIC_INALTIME;
+
+    const piese = [];
+
+    // Iernile, ca benzi palide (doar cât timp se pot deosebi).
+    if (AMPLITUDINE_ANOTIMP > 0 && (sfarsit - inceput) / DURATA_AN <= 15) {
+      for (let an = Math.floor(inceput / DURATA_AN); an * DURATA_AN < sfarsit; an++) {
+        const a = Math.max(inceput, (an + 0.625) * DURATA_AN);
+        const b = Math.min(sfarsit, (an + 0.875) * DURATA_AN);
+        if (b > a) {
+          piese.push(pieseSvg('rect', { class: 'iarna', x: x(a), y: GRAFIC_SUS, width: x(b) - x(a), height: GRAFIC_INALTIME }));
+        }
+      }
+    }
+
+    // Liniile ajutătoare și cifrele lor.
+    const zecimaleY = zecimalePentru(pasY);
+    for (let valoare = yJos; valoare <= ySus + pasY / 2; valoare += pasY) {
+      piese.push(pieseSvg('line', { class: valoare === yJos ? 'axa' : 'grila', x1: GRAFIC_STANGA, x2: dreapta, y1: y(valoare), y2: y(valoare) }));
+      piese.push(pieseSvg('text', { class: 'tic', x: GRAFIC_STANGA - 6, y: y(valoare) + 3.5, 'text-anchor': 'end' },
+        numarAfisat(valoare, zecimaleY) + (g.sufix || '')));
+    }
+
+    // Anii, sub ultimul grafic.
+    if (eUltimul) {
+      const aniInceput = inceput / DURATA_AN;
+      const aniSfarsit = sfarsit / DURATA_AN;
+      const pasAni = pasFrumos(aniSfarsit - aniInceput, 4);
+      const zecimaleAni = zecimalePentru(pasAni);
+      const yAni = jos + GRAFIC_JOS + 11;
+      piese.push(pieseSvg('text', { class: 'tic', x: GRAFIC_STANGA - 12, y: yAni, 'text-anchor': 'end' }, 'ani'));
+      for (let an = Math.ceil(aniInceput / pasAni - 1e-9) * pasAni || 0; an <= aniSfarsit + 1e-9; an += pasAni) {
+        piese.push(pieseSvg('text', { class: 'tic', x: x(an * DURATA_AN), y: yAni, 'text-anchor': 'middle' }, numarAfisat(an, zecimaleAni)));
+      }
+    }
+
+    // Cele două linii. Unde o grupă nu există (valoare null), linia se întrerupe.
+    SERII.forEach((serie, s) => {
+      let drum = '';
+      let inLinie = false;
+      for (const p of puncte) {
+        const valoare = p.valori[k][s];
+        if (valoare === null) { inLinie = false; continue; }
+        const px = x(p.pas).toFixed(1);
+        const py = y(valoare).toFixed(1);
+        drum += inLinie ? `L${px} ${py}` : `M${px} ${py}L${px} ${py}`;
+        inLinie = true;
+      }
+      if (drum) piese.push(pieseSvg('path', { class: `linie ${serie}`, d: drum }));
+    });
+
+    // Un punct la capătul fiecărei linii.
+    ultimulPunct.valori[k].forEach((valoare, s) => {
+      if (valoare !== null) piese.push(pieseSvg('circle', { class: `punct ${SERII[s]}`, cx: x(ultimulPunct.pas), cy: y(valoare), r: 4 }));
+    });
+
+    // Cursorul: o linie verticală și câte un punct pe fiecare linie.
+    if (subCursor) {
+      piese.push(pieseSvg('line', { class: 'cursor', x1: x(subCursor.pas), x2: x(subCursor.pas), y1: GRAFIC_SUS, y2: jos }));
+      subCursor.valori[k].forEach((valoare, s) => {
+        if (valoare !== null) piese.push(pieseSvg('circle', { class: `punct ${SERII[s]}`, cx: x(subCursor.pas), cy: y(valoare), r: 4 }));
+      });
+    }
+
+    const parti = partiGrafice[k];
+    parti.desen.setAttribute('viewBox', `0 0 ${latime} ${inaltime}`);
+    parti.desen.setAttribute('height', inaltime);
+    parti.desen.replaceChildren(...piese);
+
+    // Valorile scrise lângă titlu: cele de sub cursor sau, fără cursor, cele mai noi.
+    const texte = citit.valori[k].map((valoare) => valoareAfisata(g, valoare));
+    parti.locuri.forEach((loc, s) => { loc.textContent = texte[s]; });
+    parti.desen.setAttribute('aria-label', `${g.titlu}: erbivore ${texte[0]}, vânători ${texte[1]}`);
+  });
+}
+
+// Cursorul urmează degetul sau mausul; cu tastatura, săgețile îl mută.
+function mutaCursorul(eveniment) {
+  const cadruLista = el.graficeLista.getBoundingClientRect();
+  const loc = (eveniment.clientX - cadruLista.left - GRAFIC_STANGA) / (cadruLista.width - GRAFIC_STANGA - GRAFIC_DREAPTA);
+  cursorGrafic = limiteaza(loc, 0, 1);
+  graficeDeRedesenat = true;
+}
+
+function ascundeCursorul() {
+  cursorGrafic = null;
+  graficeDeRedesenat = true;
+}
+
+el.graficeLista.addEventListener('pointerdown', mutaCursorul);
+el.graficeLista.addEventListener('pointermove', mutaCursorul);
+el.graficeLista.addEventListener('pointerleave', ascundeCursorul);
+el.graficeLista.addEventListener('pointercancel', ascundeCursorul);
+
+el.grafice.addEventListener('keydown', (eveniment) => {
+  if (eveniment.key === 'ArrowLeft' || eveniment.key === 'ArrowRight') {
+    const directie = eveniment.key === 'ArrowRight' ? 1 : -1;
+    cursorGrafic = limiteaza((cursorGrafic === null ? 1 : cursorGrafic) + directie * 0.02, 0, 1);
+    graficeDeRedesenat = true;
+    eveniment.preventDefault();
+  } else if (eveniment.key === 'Escape') {
+    ascundeCursorul();
+  }
+});
+el.grafice.addEventListener('blur', ascundeCursorul);
+el.perioada.addEventListener('change', () => { graficeDeRedesenat = true; });
 
 // --- Bucla principală ---
 // La fiecare cadru al ecranului facem atâția pași câți cere viteza aleasă,
@@ -919,7 +1602,16 @@ function cadru(timp) {
   // Cifrele se actualizează de câteva ori pe secundă, ca să poată fi citite.
   if (timp - ultimaAfisare > 250) {
     afiseazaStatistici();
+    afiseazaCreatura();
     ultimaAfisare = timp;
+  }
+
+  // Graficele se redesenează o dată pe secundă sau imediat ce s-a mișcat cursorul.
+  if (graficeDeRedesenat || timp - ultimulGrafic > 1000) {
+    deseneazaGrafice();
+    if (aleasa) deseneazaADN(aleasa);      // și banda ADN, ca să urmeze tema
+    graficeDeRedesenat = false;
+    ultimulGrafic = timp;
   }
 
   requestAnimationFrame(cadru);
@@ -955,7 +1647,9 @@ el.reporneste.addEventListener('click', () => {
   lumeNoua();
   el.nota.textContent = '';
   trebuieDesenat = true;
+  graficeDeRedesenat = true;
   afiseazaStatistici();
+  afiseazaCreatura();
 });
 
 // --- Salvarea fișierului CSV ---
@@ -1015,8 +1709,12 @@ lumeNoua();
 actualizeazaButonPauza();
 potrivestePanza();
 new ResizeObserver(potrivestePanza).observe(el.panza);
+pregatesteGrafice();
+new ResizeObserver(() => { graficeDeRedesenat = true; }).observe(el.graficeLista);
 deseneaza();
 afiseazaStatistici();
+afiseazaCreatura();
+deseneazaGrafice();
 requestAnimationFrame(cadru);
 </script>
 </body>
