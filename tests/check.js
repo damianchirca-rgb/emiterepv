@@ -154,6 +154,59 @@ test('APP_VERSION prezent în CHANGELOG', () => {
   assert(js.includes(`version: '${version}'`), `${version} nu e în CHANGELOG`);
 });
 
+test('CACHE_NAME din sw.js e la versiunea aplicației', () => {
+  const vMatch = js.match(/const APP_VERSION\s*=\s*'(v[\d.]+)'/);
+  const sw = fs.readFileSync('sw.js', 'utf8');
+  assert(sw.includes(`'mentenanta-${vMatch[1]}'`), `sw.js nu are CACHE_NAME 'mentenanta-${vMatch[1]}' — telefoanele ar rămâne pe versiunea veche`);
+});
+
+// ─── 6. PROGRAMĂRI: NOTE ȘI DATA URMĂTORULUI CONTACT (v12.3) ─
+console.log('\n📋 6. Programări — note și data următorului contact');
+
+function corpFunctie(nume) {
+  const start = js.search(new RegExp(`function\\s+${nume}\\s*\\(`));
+  assert(start >= 0, `${nume} lipsește`);
+  const urm = js.indexOf('\nfunction ', start + 10);
+  const urmAsync = js.indexOf('\nasync function ', start + 10);
+  const capete = [urm, urmAsync].filter(i => i > 0);
+  return js.slice(start, capete.length ? Math.min(...capete) : js.length);
+}
+
+test('Programări e desenată de renderContacte (și după o salvare)', () => {
+  assert(js.includes("if (v === 'contacte') renderContacte && renderContacte();"), 'showView nu cheamă renderContacte');
+  assert(!/currentView===?'contacte'\)\s*renderContacts\(\)/.test(js), 'după salvare se redesenează cu funcția veche renderContacts');
+});
+
+test('Cardul arată mențiunea și ultimele note, cu textul trecut prin escHtml', () => {
+  const c = corpFunctie('renderContacte');
+  assert(c.includes("getField(x.u,'NoteCalendar')"), 'mențiunea (NoteCalendar) nu apare pe card');
+  assert(c.includes("getField(x.u,'Note')"), 'notele nu apar pe card');
+  assert(c.includes('escHtml(mentiune)') && c.includes('escHtml(r.length'), 'textul nu trece prin escHtml');
+  assert(c.includes('NOTE_PE_CARD'), 'numărul de rânduri de pe card nu e limitat');
+  assert(c.includes("x.u['ID']"), 'cardul nu ia ID-ul primăriei (apăsarea nu ar deschide nimic)');
+  assert(c.includes('_noteInAsteptare'), 'lipsește semnul pentru ce e salvat pe telefon și nepreluat');
+});
+
+test('escHtml face inofensiv textul din note', () => {
+  const escHtml = new Function(corpFunctie('escHtml') + '\nreturn escHtml;')();
+  assert(escHtml('<b>"A" & B</b>') === '&lt;b&gt;&quot;A&quot; &amp; B&lt;/b&gt;', 'escHtml nu scapă caracterele');
+  assert(escHtml(null) === '' && escHtml(undefined) === '' && escHtml(7) === '7', 'escHtml cu valori lipsă');
+});
+
+test('Salvările merg prin POST, cu vechea cale ca rezervă, și un răspuns cu error e eroare', () => {
+  const c = corpFunctie('apiPost');
+  assert(c.includes("method: 'POST'"), 'apiPost nu folosește POST');
+  assert(c.includes("'Content-Type': 'text/plain;charset=utf-8'"), 'corpul trebuie trimis text/plain (fără preflight CORS)');
+  assert(c.includes('new URLSearchParams(date)'), 'lipsește calea de rezervă prin GET');
+  assert(c.includes('throw new Error(raspuns.error)'), 'un răspuns cu error nu e tratat ca eroare');
+});
+
+test('Notele se salvează împreună cu ce avea telefonul încărcat (baza)', () => {
+  const c = corpFunctie('doSaveNote');
+  assert(c.includes("apiPost('save_note',{id,note:val,baza:"), 'save_note nu trimite baza');
+  assert(corpFunctie('doSaveContact').includes("apiPost('save_contact',{id,contact:val,nota_calendar:ncVal})"), 'save_contact nu trimite nota de calendar');
+});
+
 // ─── REZULTAT FINAL ─────────────────────────────────────────
 console.log(`\n${'─'.repeat(50)}`);
 console.log(`✅ Trecute: ${passed}  ❌ Eșuate: ${failed}  📊 Total: ${passed+failed}`);

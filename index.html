@@ -839,10 +839,24 @@
 <script>
 
 // ─── CONFIG ────────────────────────────────────────────────
-const APP_VERSION = 'v12.2';
+const APP_VERSION = 'v12.3';
 const APP_NAME    = 'Mentenanță';
 
 const CHANGELOG = [
+  {
+    version: 'v12.3',
+    data: '03.12.2026',
+    titlu: 'Programări: note și dată de contact la zi cu aplicația de pe calculator',
+    items: [
+      'Programări: fiecare card arată data, mențiunea (nota de calendar) și ultimele note — inclusiv cele trecute automat din convorbiri (📞) și emailuri (✉)',
+      'Notele și data următorului contact vin direct din aplicația de pe calculator, în câteva minute (înainte: copia de peste noapte)',
+      'Valorile vechi salvate cândva din telefon nu mai ascund ce e pe calculator',
+      'Ce salvezi de pe telefon ajunge și în aplicația de pe calculator (cât e pornită); până atunci apare cu ⏳',
+      'Salvarea notelor lungi nu mai e tăiată (merge prin POST)',
+      'Fix: apăsarea pe un card din Programări deschide primăria'
+    ]
+  },
+
   {
     version: 'v12.2',
     data: '11.08.2026',
@@ -2032,10 +2046,36 @@ function showError(msg) {
 
 // ─── API CALLS ─────────────────────────────────────────────
 async function apiPost(action, payload) {
-  // Folosim GET cu parametri pentru a evita probleme CORS cu Apps Script
-  const params = new URLSearchParams({ action, ...payload });
-  const resp = await fetch(`${API_URL}?${params.toString()}`, { cache: 'no-store' });
-  return resp.json();
+  // Salvările merg prin POST cu corp text/plain (fără preflight CORS la Apps
+  // Script): notele lungi nu mai încap într-o adresă. Dacă POST-ul nu trece,
+  // se încearcă vechea cale, GET cu parametri. Un răspuns cu `error` e eroare.
+  const date = { action };
+  Object.keys(payload || {}).forEach(function(k) {
+    if (payload[k] !== undefined && payload[k] !== null) date[k] = payload[k];
+  });
+  let raspuns = null;
+  try {
+    const resp = await fetch(API_URL, {
+      method: 'POST', cache: 'no-store',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(date)
+    });
+    raspuns = await resp.json();
+    if (raspuns && raspuns.error) raspuns = null;
+  } catch (e) { raspuns = null; }
+  if (!raspuns) {
+    const params = new URLSearchParams(date);
+    const resp = await fetch(`${API_URL}?${params.toString()}`, { cache: 'no-store' });
+    raspuns = await resp.json();
+  }
+  if (raspuns && raspuns.error) throw new Error(raspuns.error);
+  return raspuns;
+}
+
+// Text pus în HTML (note, mențiuni): fără ca un „<" din text să strice pagina
+function escHtml(s) {
+  return String(s === undefined || s === null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
 // ─── FILTERING ─────────────────────────────────────────────
@@ -2699,21 +2739,22 @@ function openUat(id) {
     <div id="tab-utile" class="tab-content">
       <div class="detail-section">
         <h3>📅 Data următor contact</h3>
-        <input class="contact-input" id="ci-${id}" type="text" placeholder="ZZ.LL.AAAA" value="${contact}">
+        <input class="contact-input" id="ci-${id}" type="text" placeholder="ZZ.LL.AAAA" value="${escHtml(contact)}">
         ${days!==null?`<div style="font-size:11px;color:${days<0?'var(--eroare)':days<=14?'var(--inactiv)':'var(--activ)'};margin-top:4px">${dayLabel}</div>`:''}
         <div style="margin-top:10px">
           <div style="font-size:11px;color:var(--text3);text-transform:uppercase;letter-spacing:0.8px;margin-bottom:6px">Notă calendar</div>
-          <textarea class="note-area" id="nci-${id}" placeholder="Apare în descrierea evenimentului Google Calendar…" style="min-height:60px">${nc||''}</textarea>
+          <textarea class="note-area" id="nci-${id}" placeholder="Apare în descrierea evenimentului Google Calendar…" style="min-height:60px">${escHtml(nc||'')}</textarea>
         </div>
         <button class="save-btn" id="sc-${id}" onclick="doSaveContact('${id}')">💾 Salvează data și nota</button>
         ${contact?`<a id="cal-btn-${id}" href="${buildCalendarUrl(localitate, contact, nc)}" target="_blank" style="display:flex;align-items:center;justify-content:center;gap:8px;width:100%;margin-top:8px;padding:12px;border-radius:var(--radius-sm);background:var(--surface2);border:1px solid var(--border);color:var(--text2);font-size:14px;font-weight:600;text-decoration:none">📅 Adaugă în Google Calendar</a>`:''}
       </div>
-      ${nc?`<div style="font-size:12px;color:var(--inactiv);padding:8px 10px;background:var(--inactiv-bg);border-radius:6px;margin-bottom:14px">📌 ${nc}</div>`:''}
+      ${nc?`<div style="font-size:12px;color:var(--inactiv);padding:8px 10px;background:var(--inactiv-bg);border-radius:6px;margin-bottom:14px">📌 ${escHtml(nc)}</div>`:''}
       <div class="detail-section">
         <h3>📝 Notițe</h3>
-        <textarea class="note-area" id="ni-${id}" placeholder="Adaugă o notiță…">${note}</textarea>
+        <textarea class="note-area" id="ni-${id}" placeholder="Adaugă o notiță…" style="min-height:140px">${escHtml(note)}</textarea>
         <button class="save-btn" id="sn-${id}" onclick="doSaveNote('${id}')">💾 Salvează notița</button>
       </div>
+      <div id="note-asteptare-${id}" style="display:${u._noteInAsteptare?'block':'none'};font-size:12px;color:var(--text3);padding:8px 10px;background:var(--surface2);border-radius:6px;margin-bottom:14px">⏳ Salvat pe telefon. Ajunge în aplicația de pe calculator în câteva minute, cât e pornită.</div>
       <div class="detail-section">
         <h3>📎 Fișiere atașate</h3>
         <div id="fisiere-utile-${id}" style="color:var(--text3);font-size:13px">Se încarcă…</div>
@@ -2742,14 +2783,18 @@ async function doSaveNote(id) {
   const btn=document.getElementById(`sn-${id}`);
   btn.textContent='Se salvează…'; btn.className='save-btn saving';
   try {
-    await apiPost('save_note',{id,note:val});
-    // Update local
     const u=uats.find(x=>String(x['ID'])===String(id));
-    if(u) u['Note']=val;
+    // `baza` = notele pe care telefonul le avea încărcate: aplicația de pe
+    // calculator păstrează rândurile trecute între timp automat (📞 / ✉)
+    await apiPost('save_note',{id,note:val,baza:u?String(getField(u,'Note')||''):undefined});
+    // Update local
+    if(u){ u['Note']=val; u._noteInAsteptare=true; }
     localStorage.setItem('uats_cache',JSON.stringify(uats));
+    arataNoteInAsteptare(id);
     btn.textContent='✓ Salvat!'; btn.className='save-btn saved';
     showToast('Notiță salvată în Drive!');
     if(currentView==='lista') renderList();
+    else if(currentView==='contacte') renderContacte();
   } catch(e) {
     btn.textContent='⚠ Eroare'; btn.className='save-btn';
     showToast('Eroare salvare: '+e.message);
@@ -2765,20 +2810,27 @@ async function doSaveContact(id) {
   try {
     await apiPost('save_contact',{id,contact:val,nota_calendar:ncVal});
     const u=uats.find(x=>String(x['ID'])===String(id));
-    if(u){ u['DataUrmatorContact']=val; u['NoteCalendar']=ncVal; }
+    if(u){ u['DataUrmatorContact']=val; u['NoteCalendar']=ncVal; u._noteInAsteptare=true; }
     localStorage.setItem('uats_cache',JSON.stringify(uats));
+    arataNoteInAsteptare(id);
     // Actualizeaza butonul calendar cu nota noua
     const calBtn=document.getElementById(`cal-btn-${id}`);
     if(calBtn && val) calBtn.href=buildCalendarUrl(u?getField(u,'Localitate'):'', val, ncVal);
     btn.textContent='✓ Salvat!'; btn.className='save-btn saved';
     showToast('Salvat în Drive!');
     if(currentView==='lista') renderList();
-    else if(currentView==='contacte') renderContacts();
+    else if(currentView==='contacte') renderContacte();
   } catch(e) {
     btn.textContent='⚠ Eroare'; btn.className='save-btn';
     showToast('Eroare: '+e.message);
   }
   setTimeout(()=>{btn.textContent='💾 Salvează data și nota';btn.className='save-btn';},2500);
+}
+
+// După o salvare de pe telefon: rândul „⏳ ajunge în aplicația de pe calculator"
+function arataNoteInAsteptare(id) {
+  const el=document.getElementById(`note-asteptare-${id}`);
+  if(el) el.style.display='block';
 }
 
 // Cache local pentru drive_index
@@ -4238,6 +4290,9 @@ function renderMentenanta() {
 }
 
 // ─── PROGRAMARI ───────────────────────────────────────────────
+// Câte rânduri de note încap pe un card (restul se văd în fișa primăriei)
+const NOTE_PE_CARD = 3;
+
 function renderContacte() {
   const el = document.getElementById('contacts-list');
   if (!el) return;
@@ -4267,24 +4322,34 @@ function renderContacte() {
   function cardHtml(x) {
     var col = x.days < 0 ? 'var(--eroare)' : x.days <= 7 ? 'var(--inactiv)' : x.days <= 30 ? 'var(--accent)' : 'var(--text3)';
     var label = x.days < 0 ? 'Depășit cu ' + Math.abs(x.days) + 'z' : x.days === 0 ? 'Azi' : 'Peste ' + x.days + 'z';
-    var uid = x.u.id || '';
+    // (până la v12.2 se citea x.u.id, care nu există: apăsarea pe card nu deschidea nimic)
+    var uid = String(x.u['ID'] || x.u.id || '');
     var loc = getField(x.u,'Localitate') || x.u.localitate || '';
     var jud = getField(x.u,'CodJudet') || getField(x.u,'Judet') || x.u.judet || '';
-    var note = getField(x.u,'Note') || '';
-    var div = document.createElement('div');
-    div.dataset.uid = uid;
-    div.onclick = function() { openUatWithHistory(this.dataset.uid); };
-    div.style.cssText = 'background:var(--surface2);border-radius:12px;padding:12px;margin-bottom:8px;cursor:pointer;border-left:3px solid ' + col;
-    var inner = '<div style="display:flex;justify-content:space-between;align-items:flex-start">'
+    // Ce e de făcut la contact (nota de calendar) și ultimele note ale primăriei —
+    // cele trecute automat de aplicația de pe calculator încep cu data și 📞 / ✉
+    var mentiune = String(getField(x.u,'NoteCalendar') || '').trim();
+    var randuri = String(getField(x.u,'Note') || '').split(/\r?\n/).map(function(r){ return r.trim(); }).filter(Boolean);
+    var aratate = randuri.slice(0, NOTE_PE_CARD);
+    var noteHtml = aratate.map(function(r) {
+      return '<div style="margin-top:3px">' + escHtml(r.length > 220 ? r.slice(0, 220) + '…' : r) + '</div>';
+    }).join('');
+    if (randuri.length > aratate.length) {
+      noteHtml += '<div style="margin-top:3px;color:var(--text3)">… încă ' + (randuri.length - aratate.length) + ' în fișa primăriei</div>';
+    }
+    return '<div data-uid="' + escHtml(uid) + '" onclick="openUatWithHistory(this.dataset.uid)" '
+      + 'style="background:var(--surface2);border-radius:12px;padding:12px;margin-bottom:8px;cursor:pointer;border-left:3px solid ' + col + '">'
+      + '<div style="display:flex;justify-content:space-between;align-items:flex-start">'
       + '<div style="flex:1;min-width:0">'
-      + '<div style="font-size:13px;font-weight:700">' + loc + '</div>'
-      + '<div style="font-size:11px;color:var(--text3);margin-top:2px">' + jud + ' · ' + x.prog + '</div>'
-      + (note ? '<div style="font-size:11px;color:var(--text2);margin-top:6px;line-height:1.4;background:var(--surface3);border-radius:6px;padding:6px 8px">📝 ' + note + '</div>' : '')
+      + '<div style="font-size:13px;font-weight:700">' + escHtml(loc) + '</div>'
+      + '<div style="font-size:11px;color:var(--text3);margin-top:2px">' + escHtml(jud) + ' · ' + escHtml(String(x.prog).substring(0,10)) + '</div>'
       + '</div>'
       + '<div style="font-size:12px;font-weight:700;color:' + col + ';margin-left:8px;flex-shrink:0">' + label + '</div>'
+      + '</div>'
+      + (mentiune ? '<div style="font-size:12px;color:var(--text);margin-top:8px;line-height:1.4;font-weight:600">📌 ' + escHtml(mentiune) + '</div>' : '')
+      + (noteHtml ? '<div style="font-size:11px;color:var(--text2);margin-top:6px;line-height:1.4;background:var(--surface3);border-radius:6px;padding:5px 8px 6px">' + noteHtml + '</div>' : '')
+      + (x.u._noteInAsteptare ? '<div style="font-size:10px;color:var(--text3);margin-top:6px">⏳ salvat pe telefon — ajunge în aplicația de pe calculator</div>' : '')
       + '</div>';
-    div.innerHTML = inner;
-    return div.outerHTML;
   }
 
   var out = '';

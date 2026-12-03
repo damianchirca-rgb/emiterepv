@@ -91,5 +91,12 @@ pentru fluxul complet de update testează pe GitHub Pages).
 - Datele afișate (UAT-uri, contracte, audio, corespondență) vin din Google
   Drive/Sheets prin Apps Script; PWA-ul nu are stocare proprie în afară de
   `localStorage` (cache versiune, preferințe) și cache-ul SW.
+- **Note, data următorului contact, nota de calendar** (v12.3): sursa e
+  tabelul din aplicația de pe calculator (ajunge prin `note_telefon.json`,
+  citit de Apps Script la fiecare cerere). Ce se salvează de aici
+  (`doSaveNote` / `doSaveContact` → `apiPost`, POST `text/plain`) se vede cu
+  „⏳" (`_noteInAsteptare`) până îl preia aplicația de pe calculator în tabel.
+  „Programări" e desenată de `renderContacte` (nu de vechea `renderContacts`).
+  Textul din note intră în pagină doar prin `escHtml`.
 - Commit-uri mici, push la fiecare sesiune după commit-uri (push-ul E
   deploy-ul).
