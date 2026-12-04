@@ -207,15 +207,123 @@ test('Notele se salvează împreună cu ce avea telefonul încărcat (baza)', ()
   assert(corpFunctie('doSaveContact').includes("apiPost('save_contact',{id,contact:val,nota_calendar:ncVal})"), 'save_contact nu trimite nota de calendar');
 });
 
-// ─── REZULTAT FINAL ─────────────────────────────────────────
-console.log(`\n${'─'.repeat(50)}`);
-console.log(`✅ Trecute: ${passed}  ❌ Eșuate: ${failed}  📊 Total: ${passed+failed}`);
-
-if (failed > 0) {
-  console.log('\n🔴 ERORI:');
-  errors.forEach(e => console.log(`  • ${e.name}: ${e.error}`));
-  process.exit(1);
-} else {
-  console.log('\n🟢 Toate testele au trecut!');
-  process.exit(0);
+// ─── 7. LISTA DE PRIMĂRII: LIMITĂ DE TIMP ȘI REÎNCERCARE ─────
+// fetchJsonCuReincercare e rulată aici pe bune, cu un `fetch` de probă (cereri
+// agățate, erori de server, răspuns care nu se mai termină de descărcat).
+async function testAsync(name, fn) {
+  try {
+    await fn();
+    console.log(`  ✅ ${name}`);
+    passed++;
+  } catch(e) {
+    console.log(`  ❌ ${name}: ${e.message}`);
+    errors.push({ name, error: e.message });
+    failed++;
+  }
 }
+
+// corpFunctie taie de la „function", fără „async" din față
+function cuFetch(fetchDeProba) {
+  return new Function('fetch', 'async ' + corpFunctie('fetchJsonCuReincercare') + '\nreturn fetchJsonCuReincercare;')(fetchDeProba);
+}
+function agatatPanaLaAbandon(signal) {
+  return new Promise((_, reject) => {
+    signal.addEventListener('abort', () => { const e = new Error('abandonata'); e.name = 'AbortError'; reject(e); });
+  });
+}
+const raspunsBun = (date) => ({ ok: true, status: 200, json: async () => date });
+const LIMITA_PROBA = 40;   // ms
+
+async function testeReincercare() {
+  console.log('\n📋 7. Lista de primării: limită de timp și reîncercare');
+
+  await testAsync('Răspuns normal: o singură cerere, fără cache, cu semnal de abandon', async () => {
+    const cereri = [];
+    const f = cuFetch(async (url, opt) => { cereri.push({ url, opt }); return raspunsBun({ total: 50 }); });
+    const r = await f('adresa', LIMITA_PROBA, 2);
+    assert(r.total === 50, 'nu a întors datele');
+    assert(cereri.length === 1, `cereri: ${cereri.length}`);
+    assert(cereri[0].url === 'adresa' && cereri[0].opt.cache === 'no-store' && cereri[0].opt.signal, 'opțiunile cererii');
+  });
+
+  await testAsync('Prima cerere agățată: abandonată la limită, a doua reușește', async () => {
+    let nr = 0; const anuntate = []; const t0 = Date.now();
+    const f = cuFetch((url, opt) => (++nr === 1 ? agatatPanaLaAbandon(opt.signal) : Promise.resolve(raspunsBun({ total: 50 }))));
+    const r = await f('adresa', LIMITA_PROBA, 2, (i) => anuntate.push(i));
+    const durata = Date.now() - t0;
+    assert(r.total === 50 && nr === 2, `cereri: ${nr}`);
+    assert(JSON.stringify(anuntate) === '[2]', `reîncercarea trebuie anunțată o dată: ${JSON.stringify(anuntate)}`);
+    assert(durata >= LIMITA_PROBA - 5 && durata < LIMITA_PROBA * 10, `durata ${durata} ms`);
+  });
+
+  await testAsync('Ambele cereri agățate: eroare limpede după exact două încercări', async () => {
+    let nr = 0; let mesaj = '';
+    const f = cuFetch((url, opt) => { nr++; return agatatPanaLaAbandon(opt.signal); });
+    try { await f('adresa', LIMITA_PROBA, 2); } catch(e) { mesaj = e.message; }
+    assert(nr === 2, `cereri: ${nr}`);
+    assert(/serverul nu a răspuns în/.test(mesaj), `mesaj: ${mesaj}`);
+  });
+
+  await testAsync('Eroare de server (HTTP 500) sau răspuns care nu e JSON: se mai încearcă o dată', async () => {
+    let nr = 0;
+    const f = cuFetch(async () => (++nr === 1 ? { ok: false, status: 500, json: async () => ({}) } : raspunsBun({ total: 50 })));
+    assert((await f('adresa', LIMITA_PROBA, 2)).total === 50 && nr === 2, `HTTP 500: cereri ${nr}`);
+    let nr2 = 0;
+    const g = cuFetch(async () => (++nr2 === 1 ? { ok: true, status: 200, json: async () => JSON.parse('<html>') } : raspunsBun({ total: 50 })));
+    assert((await g('adresa', LIMITA_PROBA, 2)).total === 50 && nr2 === 2, `nu e JSON: cereri ${nr2}`);
+    let mesaj = '';
+    const h = cuFetch(async () => ({ ok: false, status: 500, json: async () => ({}) }));
+    try { await h('adresa', LIMITA_PROBA, 2); } catch(e) { mesaj = e.message; }
+    assert(mesaj === 'HTTP 500', `după două erori trebuie să iasă eroarea serverului: ${mesaj}`);
+  });
+
+  await testAsync('Limita acoperă și descărcarea răspunsului, nu doar începutul lui', async () => {
+    let nr = 0;
+    const f = cuFetch(async (url, opt) => (++nr === 1
+      ? { ok: true, status: 200, json: () => agatatPanaLaAbandon(opt.signal) }
+      : raspunsBun({ total: 50 })));
+    assert((await f('adresa', LIMITA_PROBA, 2)).total === 50 && nr === 2, `cereri: ${nr}`);
+  });
+
+  await testAsync('După un răspuns bun nu rămâne niciun cronometru pornit', async () => {
+    let abandonat = false;
+    const f = cuFetch(async (url, opt) => { opt.signal.addEventListener('abort', () => { abandonat = true; }); return raspunsBun({}); });
+    await f('adresa', LIMITA_PROBA, 2);
+    await new Promise(r => setTimeout(r, LIMITA_PROBA * 2));
+    assert(!abandonat, 'cererea terminată a fost abandonată după limită');
+  });
+
+  test('syncData cere lista cu limită de timp și reîncercare; limita e peste refacerea de pe server', () => {
+    const c = corpFunctie('syncData');
+    assert(c.includes('fetchJsonCuReincercare(`${API_URL}?action=uats`, UATS_LIMITA_MS, UATS_INCERCARI'), 'syncData nu folosește fetchJsonCuReincercare');
+    assert(!/await fetch\(/.test(c), 'syncData mai face o cerere fără limită de timp');
+    const limita = Number((js.match(/const UATS_LIMITA_MS = (\d+);/) || [])[1]);
+    const incercari = Number((js.match(/const UATS_INCERCARI = (\d+);/) || [])[1]);
+    assert(limita >= 25000 && limita <= 60000, `UATS_LIMITA_MS = ${limita}: sub 25 s ar tăia refacerea listei (12–22 s), peste 60 s nu mai ajută`);
+    assert(incercari === 2, `UATS_INCERCARI = ${incercari}`);
+  });
+}
+
+// ─── REZULTAT FINAL ─────────────────────────────────────────
+// Dacă un test asincron nu se mai încheie (o cerere agățată pe care nimeni nu o
+// abandonează), Node iese fără să ajungă la rezumat: asta trebuie să fie eșec.
+let rezumatAfisat = false;
+process.exitCode = 1;
+process.on('beforeExit', () => {
+  if (!rezumatAfisat) console.log('\n🔴 Testele s-au oprit înainte de rezumat: un test asincron nu s-a mai încheiat.');
+});
+
+testeReincercare().then(() => {
+  rezumatAfisat = true;
+  console.log(`\n${'─'.repeat(50)}`);
+  console.log(`✅ Trecute: ${passed}  ❌ Eșuate: ${failed}  📊 Total: ${passed+failed}`);
+
+  if (failed > 0) {
+    console.log('\n🔴 ERORI:');
+    errors.forEach(e => console.log(`  • ${e.name}: ${e.error}`));
+    process.exit(1);
+  } else {
+    console.log('\n🟢 Toate testele au trecut!');
+    process.exit(0);
+  }
+});

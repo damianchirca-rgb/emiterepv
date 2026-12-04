@@ -839,10 +839,20 @@
 <script>
 
 // ─── CONFIG ────────────────────────────────────────────────
-const APP_VERSION = 'v12.3';
+const APP_VERSION = 'v12.4';
 const APP_NAME    = 'Mentenanță';
 
 const CHANGELOG = [
+  {
+    version: 'v12.4',
+    data: '04.12.2026',
+    titlu: 'Actualizarea listei: rapidă și fără așteptări de două minute',
+    items: [
+      'Lista de primării vine în 2–3 secunde (înainte: 12–20) — serverul nu o mai reface la fiecare cerere',
+      'Dacă serverul nu răspunde în 30 de secunde, cererea e făcută încă o dată (din când în când una rămânea agățată până la două minute)'
+    ]
+  },
+
   {
     version: 'v12.3',
     data: '03.12.2026',
@@ -1834,6 +1844,37 @@ async function fetchWT(url, options, _attempt) {
   }
 }
 
+// ─── LISTA DE PRIMĂRII: LIMITĂ DE TIMP ȘI O REÎNCERCARE ──────
+// Cam o cerere din 20 către Apps Script rămâne agățată 75–120 s la Google,
+// oricât de simplă ar fi (măsurat 03.12.2026); cea de imediat după merge
+// normal. O cerere care nu a răspuns în UATS_LIMITA_MS e abandonată și făcută
+// încă o dată. Limita trebuie să rămână peste refacerea listei pe server
+// (12–22 s, de câteva ori pe zi); un răspuns obișnuit vine în 2–3 s. Limita
+// acoperă și descărcarea răspunsului, nu doar începutul lui.
+const UATS_LIMITA_MS = 30000;
+const UATS_INCERCARI = 2;
+
+async function fetchJsonCuReincercare(url, limitaMs, incercari, laReincercare) {
+  let ultimaEroare = null;
+  for (let i = 1; i <= incercari; i++) {
+    if (i > 1 && laReincercare) laReincercare(i);
+    const controller = new AbortController();
+    const timer = setTimeout(function() { controller.abort(); }, limitaMs);
+    try {
+      const resp = await fetch(url, { cache: 'no-store', signal: controller.signal });
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      return await resp.json();
+    } catch (err) {
+      ultimaEroare = (err && err.name === 'AbortError')
+        ? new Error('serverul nu a răspuns în ' + Math.round(limitaMs / 1000) + ' s')
+        : err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw ultimaEroare;
+}
+
 // ─── HELPERS ───────────────────────────────────────────────
 // ─── LOADING PROGRESS VIZUAL ─────────────────────────────────
 function showLoading(elId, steps) {
@@ -1973,9 +2014,11 @@ async function syncData() {
   }
 
   try {
-    const resp = await fetch(`${API_URL}?action=uats`, { cache: 'no-store' });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    const data = await resp.json();
+    const data = await fetchJsonCuReincercare(`${API_URL}?action=uats`, UATS_LIMITA_MS, UATS_INCERCARI, function() {
+      showToast('Serverul întârzie — mai încerc o dată');
+      const p = document.querySelector('#loading p');
+      if (p) p.textContent = 'Serverul întârzie — mai încerc o dată…';
+    });
     if (data.error) throw new Error(data.error);
 
     uats = data.uats;

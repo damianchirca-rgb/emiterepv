@@ -98,5 +98,13 @@ pentru fluxul complet de update testează pe GitHub Pages).
   „⏳" (`_noteInAsteptare`) până îl preia aplicația de pe calculator în tabel.
   „Programări" e desenată de `renderContacte` (nu de vechea `renderContacts`).
   Textul din note intră în pagină doar prin `escHtml`.
+- **Lista de primării** (v12.4): `syncData` o cere cu
+  `fetchJsonCuReincercare` — limită de 30 s (`UATS_LIMITA_MS`) și o
+  reîncercare. Cam o cerere din 20 către Apps Script rămâne agățată 75–120 s
+  la Google, oricare ar fi ea (măsurat 03.12.2026). Limita nu se coboară sub
+  ~25 s: când serverul își reface lista (la 6 ore, după sincronizarea de
+  noapte) răspunsul vine în 12–22 s; altfel în 2–3 s. Celelalte cereri au
+  `fetchWT` (20 s, 3 încercări) sau nicio limită. Testele rulează funcția pe
+  bune, cu un `fetch` de probă (secțiunea 7 din `tests/check.js`).
 - Commit-uri mici, push la fiecare sesiune după commit-uri (push-ul E
   deploy-ul).
