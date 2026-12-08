@@ -678,6 +678,13 @@
           <span style="font-size:13px;color:var(--text2)">Versiune</span>
           <span style="font-size:13px;font-weight:600">Mentenanță v4.2</span>
         </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)">
+          <span style="font-size:13px;color:var(--text2)">Cheie de acces</span>
+          <span>
+            <span id="info-cheie" style="font-size:13px;font-weight:600">—</span>
+            <button onclick="cereCheieAcces(null,true)" style="margin-left:8px;padding:4px 10px;border-radius:8px;border:1px solid var(--border);background:var(--surface2);color:var(--text2);font-family:inherit;font-size:12px;cursor:pointer">Schimbă</button>
+          </span>
+        </div>
         <div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border)">
           <span style="font-size:13px;color:var(--text2)">UAT-uri încărcate</span>
           <span id="info-uats" style="font-size:13px;font-weight:600;color:var(--activ)">—</span>
@@ -776,6 +783,21 @@
   </div>
 </div>
 
+<!-- Cheia de acces -->
+<div id="cheie-overlay" style="display:none;position:fixed;inset:0;z-index:500;background:rgba(0,0,0,0.7);align-items:center;justify-content:center;padding:20px">
+  <div style="width:100%;max-width:420px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:20px">
+    <div style="font-size:16px;font-weight:700;margin-bottom:8px">🔑 Cheie de acces</div>
+    <div id="cheie-msg" style="font-size:13px;color:var(--text2);line-height:1.5;margin-bottom:12px"></div>
+    <input id="cheie-input" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Cheia de acces"
+      onkeydown="if(event.key==='Enter')salveazaCheieAcces()"
+      style="width:100%;box-sizing:border-box;padding:12px;border-radius:var(--radius-sm);border:1px solid var(--border);background:var(--surface2);color:var(--text);font-family:inherit;font-size:15px;margin-bottom:12px">
+    <div style="display:flex;gap:8px">
+      <button onclick="inchideCheieAcces(true)" style="flex:1;padding:12px;border-radius:var(--radius-sm);border:1px solid var(--border);background:var(--surface2);color:var(--text);font-family:inherit;font-size:13px;font-weight:600;cursor:pointer">Mai târziu</button>
+      <button onclick="salveazaCheieAcces()" style="flex:1;padding:12px;border-radius:var(--radius-sm);border:none;background:var(--accent);color:white;font-family:inherit;font-size:13px;font-weight:700;cursor:pointer">Salvează</button>
+    </div>
+  </div>
+</div>
+
 <!-- Color Picker Modal -->
 <div id="color-picker-modal" style="display:none;position:fixed;inset:0;z-index:400;background:rgba(0,0,0,0.7);align-items:flex-end;justify-content:center" onclick="if(event.target===this)closeColorPicker()">
   <div style="width:100%;max-width:500px;background:var(--surface);border-radius:24px 24px 0 0;padding:24px;padding-bottom:max(24px,env(safe-area-inset-bottom))">
@@ -839,10 +861,19 @@
 <script>
 
 // ─── CONFIG ────────────────────────────────────────────────
-const APP_VERSION = 'v12.5';
+const APP_VERSION = 'v12.6';
 const APP_NAME    = 'Mentenanță';
 
 const CHANGELOG = [
+  {
+    version: 'v12.6',
+    data: '08.12.2026',
+    titlu: 'Cheie de acces',
+    items: [
+      'Datele se mai văd doar cu cheia de acces: telefonul o cere o singură dată (sau o ia din linkul primit) și o ține minte',
+      'Setări → Info arată dacă cheia e pusă și te lasă să o schimbi'
+    ]
+  },
   {
     version: 'v12.5',
     data: '08.12.2026',
@@ -1786,6 +1817,96 @@ const CHANGELOG = [
 // ÎNLOCUIEȘTE cu URL-ul tău după deploy în Apps Script!
 const API_URL = 'https://script.google.com/macros/s/AKfycbyrIKVxXAULXoHszaN60nQQqNAK6N_j_PqNmhAsRZ_D7fdvzf38euhpPH95Z0PHcw/exec';
 
+// ─── CHEIA DE ACCES (v12.6) ──────────────────────────────────
+// Serverul răspunde doar cererilor care aduc cheia de acces. Cheia NU stă în
+// acest fișier (depozitul e public): se pune o singură dată pe telefon — din
+// linkul „…/emiterepv/#cheie=…” sau scrisă în fereastra care o cere — și rămâne
+// în localStorage. apiQ() e începutul oricărei cereri GET către server.
+const CHEIE_LS = 'cheie_acces';
+var _cheieAmanata = false;
+
+function cheieAcces() {
+  try { return (localStorage.getItem(CHEIE_LS) || '').trim(); } catch (e) { return ''; }
+}
+
+function puneCheieAcces(valoare) {
+  const k = String(valoare === undefined || valoare === null ? '' : valoare).trim();
+  try {
+    if (k) localStorage.setItem(CHEIE_LS, k); else localStorage.removeItem(CHEIE_LS);
+  } catch (e) {}
+  return k;
+}
+
+function apiQ() {
+  const k = cheieAcces();
+  return API_URL + '?' + (k ? 'k=' + encodeURIComponent(k) + '&' : '');
+}
+
+// Serverul a refuzat cererea din cauza cheii (lipsă, greșită sau necreată încă)
+function eRefuzCheie(raspuns) {
+  return !!(raspuns && typeof raspuns === 'object' && String(raspuns.cod || '').indexOf('cheie') === 0);
+}
+
+// Cheia venită prin link: partea de după # nu pleacă spre niciun server.
+// O ia, o ține minte și o scoate din adresă.
+function preiaCheieDinLink() {
+  const m = /^#cheie=([^&]*)/.exec(location.hash || '');
+  if (!m) return false;
+  let k = '';
+  try { k = decodeURIComponent(m[1]).trim(); } catch (e) { k = ''; }
+  try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
+  if (!k) return false;
+  puneCheieAcces(k);
+  return true;
+}
+
+// Fereastra în care se scrie cheia. `raspuns` e refuzul serverului (sau null,
+// când e deschisă din Setări). Deschisă de la sine (la pornire) nu mai apare a
+// doua oară după „Mai târziu”; la o acțiune a omului (`laCerere`) apare mereu.
+function cereCheieAcces(raspuns, laCerere) {
+  if (_cheieAmanata && !laCerere) return;
+  const ov = document.getElementById('cheie-overlay');
+  if (!ov) return;
+  const are = !!cheieAcces();
+  let text;
+  if (raspuns && raspuns.cod === 'cheie_necreata') text = 'Cheia de acces nu a fost creată încă pe server.';
+  else if (raspuns) text = are ? 'Cheia de pe acest telefon nu mai e bună. Scrie cheia nouă.'
+                               : 'Serverul cere cheia de acces. Scrie-o o singură dată; telefonul o ține minte.';
+  else text = are ? 'Pe acest telefon este pusă o cheie. Scrie alta doar dacă ai schimbat-o pe server.'
+                  : 'Pe acest telefon nu este pusă nicio cheie.';
+  const msg = document.getElementById('cheie-msg');
+  if (msg) msg.textContent = text;
+  const inp = document.getElementById('cheie-input');
+  if (inp) inp.value = '';
+  ov.style.display = 'flex';
+}
+
+function inchideCheieAcces(amanat) {
+  const ov = document.getElementById('cheie-overlay');
+  if (ov) ov.style.display = 'none';
+  if (amanat) _cheieAmanata = true;
+}
+
+function salveazaCheieAcces() {
+  const inp = document.getElementById('cheie-input');
+  const scris = String((inp && inp.value) || '').trim();
+  if (!scris) { showToast('Scrie cheia de acces'); return; }
+  puneCheieAcces(scris);
+  _cheieAmanata = false;
+  inchideCheieAcces(false);
+  arataStareCheie();
+  showToast('Cheia a fost salvată — verific…');
+  syncData();
+}
+
+function arataStareCheie() {
+  const el = document.getElementById('info-cheie');
+  if (!el) return;
+  const are = !!cheieAcces();
+  el.textContent = are ? 'pusă' : 'lipsește';
+  el.style.color = are ? 'var(--activ)' : 'var(--eroare)';
+}
+
 // Construieste URL poza primar din ID Drive
 // Extrage ID-ul Drive din orice format (ID raw sau URL complet)
 function extractDriveId(idOrUrl) {
@@ -1812,7 +1933,7 @@ function pozaOnerror(img, idOrUrl) {
   const id = extractDriveId(idOrUrl);
   if (!id) { img.style.display = 'none'; return; }
   img.onerror = () => { img.style.display = 'none'; };
-  img.src = `${API_URL}?action=poza&id=${id}`;
+  img.src = `${apiQ()}action=poza&id=${id}`;
 }
 
 // ─── STATE ─────────────────────────────────────────────────
@@ -2023,11 +2144,12 @@ async function syncData() {
   }
 
   try {
-    const data = await fetchJsonCuReincercare(`${API_URL}?action=uats`, UATS_LIMITA_MS, UATS_INCERCARI, function() {
+    const data = await fetchJsonCuReincercare(`${apiQ()}action=uats`, UATS_LIMITA_MS, UATS_INCERCARI, function() {
       showToast('Serverul întârzie — mai încerc o dată');
       const p = document.querySelector('#loading p');
       if (p) p.textContent = 'Serverul întârzie — mai încerc o dată…';
     });
+    if (eRefuzCheie(data)) cereCheieAcces(data, true);
     if (data.error) throw new Error(data.error);
 
     uats = data.uats;
@@ -2106,19 +2228,27 @@ async function apiPost(action, payload) {
     if (payload[k] !== undefined && payload[k] !== null) date[k] = payload[k];
   });
   let raspuns = null;
+  let refuz = null;
   try {
+    const k = cheieAcces();
     const resp = await fetch(API_URL, {
       method: 'POST', cache: 'no-store',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify(date)
+      body: JSON.stringify(k ? Object.assign({ k: k }, date) : date)
     });
     raspuns = await resp.json();
+    if (eRefuzCheie(raspuns)) refuz = raspuns;
     if (raspuns && raspuns.error) raspuns = null;
   } catch (e) { raspuns = null; }
-  if (!raspuns) {
+  if (!raspuns && !refuz) {
     const params = new URLSearchParams(date);
-    const resp = await fetch(`${API_URL}?${params.toString()}`, { cache: 'no-store' });
+    const resp = await fetch(`${apiQ()}${params.toString()}`, { cache: 'no-store' });
     raspuns = await resp.json();
+    if (eRefuzCheie(raspuns)) refuz = raspuns;
+  }
+  if (refuz) {
+    cereCheieAcces(refuz, true);
+    throw new Error('Cheia de acces lipsește sau e greșită — nu s-a salvat nimic.');
   }
   if (raspuns && raspuns.error) throw new Error(raspuns.error);
   return raspuns;
@@ -2925,7 +3055,7 @@ async function deschideFisier(filename) {
   try {
     // Incarca drive_index daca nu e in cache
     if (!driveIndexCache) {
-      const resp = await fetch(`${API_URL}?action=drive_index`, {cache:'no-store'});
+      const resp = await fetch(`${apiQ()}action=drive_index`, {cache:'no-store'});
       const data = await resp.json();
       driveIndexCache = data.index || {};
     }
@@ -2976,7 +3106,7 @@ async function loadFullTranscr(elId, fullName, btnId) {
   if (btn) { btn.textContent = 'Se încarcă…'; btn.disabled = true; }
 
   try {
-    const resp = await fetch(API_URL + '?action=transcriere&full_name=' + encodeURIComponent(fullName), {cache:'no-store'});
+    const resp = await fetch(apiQ() + 'action=transcriere&full_name=' + encodeURIComponent(fullName), {cache:'no-store'});
     const data = await resp.json();
     if (data.eroare) {
       if (btn) { btn.textContent = '⚠️ ' + data.eroare; btn.disabled = false; }
@@ -3007,7 +3137,7 @@ async function loadFullSumar(elId, fullName, btnId) {
   if (btn) { btn.textContent = 'Se încarcă…'; btn.disabled = true; }
 
   try {
-    const resp = await fetch(API_URL + '?action=sumar_audio&full_name=' + encodeURIComponent(fullName), {cache:'no-store'});
+    const resp = await fetch(apiQ() + 'action=sumar_audio&full_name=' + encodeURIComponent(fullName), {cache:'no-store'});
     const data = await resp.json();
     if (data.eroare) {
       if (btn) { btn.textContent = '⚠️ ' + data.eroare; btn.disabled = false; }
@@ -3078,7 +3208,7 @@ async function loadCorespondenta(uatId) {
   try {
     setLoadingStep(elId, 0, 'done');
     setLoadingStep(elId, 1, 'active');
-    const resp = await fetchWT(API_URL + '?action=corespondenta&uat_id=' + uatId, {});
+    const resp = await fetchWT(apiQ() + 'action=corespondenta&uat_id=' + uatId, {});
     if (!resp.ok) throw new Error('Server ' + resp.status);
     setLoadingStep(elId, 1, 'done');
     setLoadingStep(elId, 2, 'active');
@@ -3098,7 +3228,7 @@ async function loadCorespondenta(uatId) {
 
 async function _bgRefreshCors(uatId) {
   try {
-    const resp = await fetchWT(API_URL + '?action=corespondenta&uat_id=' + uatId, {});
+    const resp = await fetchWT(apiQ() + 'action=corespondenta&uat_id=' + uatId, {});
     if (!resp.ok) return;
     const data = await resp.json();
     if (data.error) return;
@@ -3237,7 +3367,7 @@ async function loadEmailBody(key, emailId) {
   if (btn) { btn.textContent = 'Se încarcă…'; btn.disabled = true; }
 
   try {
-    const resp = await fetch(`${API_URL}?action=email_body&email_id=${encodeURIComponent(emailId)}`, {cache:'no-store'});
+    const resp = await fetch(`${apiQ()}action=email_body&email_id=${encodeURIComponent(emailId)}`, {cache:'no-store'});
     const data = await resp.json();
 
     if (data.eroare) {
@@ -3264,7 +3394,7 @@ async function deschideAtasament(fisierName) {
   if (!fisierName) return;
   showToast('Se caută atașamentul…');
   try {
-    const resp = await fetch(`${API_URL}?action=email_atasament&fisier=${encodeURIComponent(fisierName)}`, {cache:'no-store'});
+    const resp = await fetch(`${apiQ()}action=email_atasament&fisier=${encodeURIComponent(fisierName)}`, {cache:'no-store'});
     const data = await resp.json();
     if (data.eroare) { showToast('⚠️ ' + data.eroare); return; }
     if (data.url) window.open(data.url, '_blank');
@@ -3297,7 +3427,7 @@ async function loadFisiere(uatId) {
   try {
     setLoadingStep(elId, 0, 'done');
     setLoadingStep(elId, 1, 'active');
-    const resp = await fetchWT(API_URL + '?action=contracte_fisiere&uat_id=' + uatId, {});
+    const resp = await fetchWT(apiQ() + 'action=contracte_fisiere&uat_id=' + uatId, {});
     if (!resp.ok) throw new Error('Server ' + resp.status);
     setLoadingStep(elId, 1, 'done');
     setLoadingStep(elId, 2, 'active');
@@ -3317,7 +3447,7 @@ async function loadFisiere(uatId) {
 
 async function _bgRefreshFisiere(uatId, el) {
   try {
-    const resp = await fetchWT(API_URL + '?action=contracte_fisiere&uat_id=' + uatId, {});
+    const resp = await fetchWT(apiQ() + 'action=contracte_fisiere&uat_id=' + uatId, {});
     if (!resp.ok) return;
     const data = await resp.json();
     if (data.error) return;
@@ -3339,7 +3469,7 @@ async function loadFisiereUtile(uatId) {
   try {
     setLoadingStep(elId, 0, 'done');
     setLoadingStep(elId, 1, 'active');
-    const resp = await fetchWT(API_URL + '?action=fisiere_utile&uat_id=' + uatId, {});
+    const resp = await fetchWT(apiQ() + 'action=fisiere_utile&uat_id=' + uatId, {});
     const data = await resp.json();
     if (!data.fisiere || !data.fisiere.length) { el.textContent = 'Niciun fișier atașat.'; return; }
     const tipIcon = {pdf:'📄', imagine:'🖼', excel:'📊', word:'📝', text:'📋', fisier:'📎'};
@@ -3378,7 +3508,7 @@ async function loadAudioTab(uatId) {
   try {
     setLoadingStep(elId, 0, 'done');
     setLoadingStep(elId, 1, 'active');
-    const resp = await fetchWT(API_URL + '?action=audio_uat&uat_id=' + uatId, {});
+    const resp = await fetchWT(apiQ() + 'action=audio_uat&uat_id=' + uatId, {});
     if (!resp.ok) throw new Error('Server ' + resp.status);
     setLoadingStep(elId, 1, 'done');
     setLoadingStep(elId, 2, 'active');
@@ -3402,7 +3532,7 @@ async function rebuildAudioIndex(uatId) {
     // Timeout extins la 120s pentru rebuild (operatie lenta)
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 120000);
-    const resp = await fetch(API_URL + '?action=rebuild_audio_uat&uat_id=' + uatId,
+    const resp = await fetch(apiQ() + 'action=rebuild_audio_uat&uat_id=' + uatId,
       { cache: 'no-cache', signal: controller.signal });
     clearTimeout(timer);
     if (!resp.ok) throw new Error('Server ' + resp.status);
@@ -3430,7 +3560,7 @@ async function _bgRefreshAudio(uatId) {
   if (statusEl) statusEl.innerHTML = '<span style="color:var(--text3)">⟳ se verifică…</span>';
 
   try {
-    const resp = await fetchWT(API_URL + '?action=audio_uat&uat_id=' + uatId, {});
+    const resp = await fetchWT(apiQ() + 'action=audio_uat&uat_id=' + uatId, {});
     if (!resp.ok) { if (statusEl) statusEl.textContent = '⚠ eroare server'; return; }
     const data = await resp.json();
     if (data.error || data.eroare) { if (statusEl) statusEl.textContent = '⚠ ' + (data.error||data.eroare); return; }
@@ -3474,7 +3604,7 @@ async function _bgRebuildAudio(uatId, currentCount, statusEl, syncStr) {
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 120000);
-    const resp = await fetch(API_URL + '?action=rebuild_audio_uat&uat_id=' + uatId,
+    const resp = await fetch(apiQ() + 'action=rebuild_audio_uat&uat_id=' + uatId,
       { cache: 'no-cache', signal: controller.signal });
     clearTimeout(timer);
     if (!resp.ok) return;
@@ -3765,7 +3895,7 @@ function doCautare() {
   const el = document.getElementById('cautare-rezultate');
   if (!el) return;
   el.innerHTML = '<div style="color:var(--text3);font-size:13px;padding:12px">Se caută…</div>';
-  fetch(API_URL + '?action=drive_search&q=' + encodeURIComponent(q), {cache:'no-store'})
+  fetch(apiQ() + 'action=drive_search&q=' + encodeURIComponent(q), {cache:'no-store'})
     .then(function(r) { return r.json(); })
     .then(function(data) {
       const items = (data.items || []).filter(function(item) {
@@ -3883,10 +4013,10 @@ async function loadGlobalData(forceRefresh) {
 
   _globalDataLoading = true;
   const [r1, r2, r3, r4] = await Promise.allSettled([
-    fetchWT(API_URL + '?action=recent_audio&n=50', {}),
-    fetchWT(API_URL + '?action=recent_mail&n=50',  {}),
-    fetchWT(API_URL + '?action=all_audio_index',   {}),
-    fetchWT(API_URL + '?action=all_mail_index',    {})
+    fetchWT(apiQ() + 'action=recent_audio&n=50', {}),
+    fetchWT(apiQ() + 'action=recent_mail&n=50',  {}),
+    fetchWT(apiQ() + 'action=all_audio_index',   {}),
+    fetchWT(apiQ() + 'action=all_mail_index',    {})
   ]);
   _globalDataLoading = false;
 
@@ -3933,10 +4063,10 @@ function mergeAudioData() {
 async function _bgRefreshGlobalData() {
   try {
     const [r1, r2, r3, r4] = await Promise.allSettled([
-      fetchWT(API_URL + '?action=recent_audio&n=50', {}),
-      fetchWT(API_URL + '?action=recent_mail&n=50',  {}),
-      fetchWT(API_URL + '?action=all_audio_index',   {}),
-      fetchWT(API_URL + '?action=all_mail_index',    {})
+      fetchWT(apiQ() + 'action=recent_audio&n=50', {}),
+      fetchWT(apiQ() + 'action=recent_mail&n=50',  {}),
+      fetchWT(apiQ() + 'action=all_audio_index',   {}),
+      fetchWT(apiQ() + 'action=all_mail_index',    {})
     ]);
     var newAudio = null, newMail = null, newAllAudio = null;
     if (r1.status==='fulfilled'&&r1.value.ok) { const d=await r1.value.json(); newAudio=d.items||d.fisiere||[]; }
@@ -4040,7 +4170,7 @@ function openEmailModal(itemJson) {
     _renderAtas(atas);
   } else if (emailId) {
     atasEl.innerHTML = '';
-    fetch(API_URL + '?action=email_atasamente_list&email_id=' + encodeURIComponent(emailId), {cache:'no-store'})
+    fetch(apiQ() + 'action=email_atasamente_list&email_id=' + encodeURIComponent(emailId), {cache:'no-store'})
       .then(function(r) { return r.json(); })
       .then(function(d) { _renderAtas(d.atasamente || []); })
       .catch(function() {});
@@ -4054,7 +4184,7 @@ function openEmailModal(itemJson) {
   document.body.style.overflow = 'hidden';
 
   if (emailId) {
-    fetch(API_URL + '?action=email_body&email_id=' + encodeURIComponent(emailId), {cache:'no-store'})
+    fetch(apiQ() + 'action=email_body&email_id=' + encodeURIComponent(emailId), {cache:'no-store'})
       .then(function(r) { return r.json(); })
       .then(function(d) {
         var full = d.body || d.text || '';
@@ -4080,7 +4210,7 @@ function showSetariTab(tab) {
   var btn = document.getElementById('stab-btn-' + tab) || document.getElementById('setari-tab-btn-' + tab);
   var content = document.getElementById('stab-' + tab) || document.getElementById('stab-content-' + tab) || document.getElementById('setari-tab-' + tab);
   if (btn) btn.classList.add('active');
-  if (content) { content.style.display = 'block'; if (tab === 'info') initSetari(); }
+  if (content) { content.style.display = 'block'; if (tab === 'info') { initSetari(); arataStareCheie(); } }
 }
 
 // ─── CAUTARE GLOBALA TABS ─────────────────────────────────────
@@ -4453,8 +4583,9 @@ var _pendingServerTs = null;
 
 async function checkForUpdates() {
   try {
-    const resp = await fetch(API_URL + '?action=version', {cache:'no-store'});
+    const resp = await fetch(apiQ() + 'action=version', {cache:'no-store'});
     const data = await resp.json();
+    if (eRefuzCheie(data)) { cereCheieAcces(data); return; }
     const serverTs = data.ts || 0;
     const localTs  = parseInt(localStorage.getItem('server_ts') || '0', 10);
     if (serverTs > localTs) {
@@ -4575,6 +4706,7 @@ const themeBtnEl = document.getElementById('theme-btn');
 if (themeBtnEl) themeBtnEl.textContent = savedTheme === 'light' ? '☀️' : '🌙';
 applyThemeColors();
 
+const cheieDinLink = preiaCheieDinLink();
 const cached = localStorage.getItem('uats_cache');
 if (cached) {
   uats = JSON.parse(cached);
@@ -4583,10 +4715,22 @@ if (cached) {
   renderCurrent();
   const d = ts ? new Date(ts).toLocaleString('ro-RO') : '?';
   document.getElementById('last-sync').textContent = 'Cache din ' + d;
-  setTimeout(checkForUpdates, 2000);
+  if (cheieDinLink) { showToast('Cheia de acces a fost salvată — verific…'); syncData(); }
+  else setTimeout(checkForUpdates, 2000);
 } else {
   syncData();
 }
+
+// Linkul cu cheia deschis când aplicația e deja pornită: adresa se schimbă fără
+// ca pagina să se reîncarce, deci cheia se ia de aici
+window.addEventListener('hashchange', function() {
+  if (preiaCheieDinLink()) {
+    _cheieAmanata = false;
+    inchideCheieAcces(false);
+    showToast('Cheia de acces a fost salvată — verific…');
+    syncData();
+  }
+});
 
 </script>
 </body>

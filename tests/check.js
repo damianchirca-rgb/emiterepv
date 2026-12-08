@@ -295,7 +295,7 @@ async function testeReincercare() {
 
   test('syncData cere lista cu limită de timp și reîncercare; limita e peste refacerea de pe server', () => {
     const c = corpFunctie('syncData');
-    assert(c.includes('fetchJsonCuReincercare(`${API_URL}?action=uats`, UATS_LIMITA_MS, UATS_INCERCARI'), 'syncData nu folosește fetchJsonCuReincercare');
+    assert(c.includes('fetchJsonCuReincercare(`${apiQ()}action=uats`, UATS_LIMITA_MS, UATS_INCERCARI'), 'syncData nu folosește fetchJsonCuReincercare');
     assert(!/await fetch\(/.test(c), 'syncData mai face o cerere fără limită de timp');
     const limita = Number((js.match(/const UATS_LIMITA_MS = (\d+);/) || [])[1]);
     const incercari = Number((js.match(/const UATS_INCERCARI = (\d+);/) || [])[1]);
@@ -304,6 +304,7 @@ async function testeReincercare() {
   });
 
   testeContractUrmator();
+  await testeCheieAcces();
 }
 
 // ─── 8. CONTRACTE PRELUNGITE (v12.5) ─────────────────────────
@@ -345,6 +346,154 @@ function testeContractUrmator() {
     assert(c.includes("prelungit?' · prelungit'"), 'eticheta „prelungit”');
     assert(c.includes('escHtml(c.urmator.contract_nr)'), 'numărul contractului următor nu trece prin escHtml');
     assert(c.includes('${urmeazaHtml}'), 'rândul „Urmează” nu e pus în card');
+  });
+}
+
+// ─── 9. CHEIA DE ACCES (v12.6) ───────────────────────────────
+// Serverul răspunde doar cererilor care aduc cheia. Funcțiile sunt rulate aici
+// pe bune, cu un localStorage, o adresă și un `fetch` de probă.
+function lumeCheie(optiuni) {
+  optiuni = optiuni || {};
+  const stoc = new Map(Object.entries(optiuni.stoc || {}));
+  const localStorage = {
+    getItem: (k) => (stoc.has(k) ? stoc.get(k) : null),
+    setItem: (k, v) => { stoc.set(k, String(v)); },
+    removeItem: (k) => { stoc.delete(k); },
+  };
+  const location = { hash: optiuni.hash || '', pathname: '/emiterepv/', search: '' };
+  const adrese = [];
+  const history = { replaceState: (st, t, url) => { adrese.push(url); location.hash = ''; } };
+  const cereri = [];
+  const ferestre = [];
+  const fetch = async (url, opt) => { cereri.push({ url, opt: opt || {} }); return { ok: true, status: 200, json: async () => optiuni.raspuns(url, opt || {}, cereri.length) }; };
+  const nume = ['cheieAcces', 'puneCheieAcces', 'apiQ', 'eRefuzCheie', 'preiaCheieDinLink'];
+  const corp = "const API_URL = 'https://server.invalid/exec';\nconst CHEIE_LS = 'cheie_acces';\n"
+    + nume.map(corpFunctie).join('\n') + '\nasync ' + corpFunctie('apiPost')
+    + '\nreturn { ' + nume.join(', ') + ', apiPost };';
+  const f = new Function('localStorage', 'location', 'history', 'fetch', 'cereCheieAcces', corp)(
+    localStorage, location, history, fetch, (r, laCerere) => { ferestre.push({ r, laCerere }); });
+  return { f, stoc, location, adrese, cereri, ferestre };
+}
+
+async function testeCheieAcces() {
+  console.log('\n📋 9. Cheia de acces');
+  const CHEIE = 'AbCdEfGhIjKlMnOpQrStUvWx';
+
+  test('Nicio cerere către server nu mai pleacă pe lângă apiQ()', () => {
+    const faraApiQ = js.replace(corpFunctie('apiQ'), '');   // singurul loc unde adresa se construiește din API_URL
+    assert(faraApiQ.length < js.length, 'apiQ nu a fost găsită');
+    assert(!/\$\{API_URL\}\?/.test(faraApiQ) && !/API_URL\s*\+\s*['"`]\?/.test(faraApiQ), 'a rămas o cerere GET construită direct din API_URL');
+    const folosiri = (js.match(/API_URL/g) || []).length;
+    assert(folosiri === 4, `API_URL apare de ${folosiri} ori (așteptat: definiția, verificarea de configurare, apiQ și POST-ul din apiPost)`);
+    assert((js.match(/apiQ\(\)/g) || []).length >= 30, 'prea puține cereri prin apiQ()');
+    assert(corpFunctie('apiPost').includes('fetch(API_URL, {'), 'POST-ul trebuie să rămână în apiPost');
+  });
+
+  test('apiQ: cu cheie o pune prima în adresă; fără cheie, adresa rămâne ca înainte', () => {
+    const cu = lumeCheie({ stoc: { cheie_acces: ' ' + CHEIE + ' ' } });
+    assert(cu.f.apiQ() + 'action=uats' === 'https://server.invalid/exec?k=' + CHEIE + '&action=uats', cu.f.apiQ());
+    const fara = lumeCheie();
+    assert(fara.f.apiQ() + 'action=uats' === 'https://server.invalid/exec?action=uats', fara.f.apiQ());
+    const ciudata = lumeCheie({ stoc: { cheie_acces: 'a b&c=d' } });
+    assert(ciudata.f.apiQ() === 'https://server.invalid/exec?k=a%20b%26c%3Dd&', ciudata.f.apiQ());
+  });
+
+  test('puneCheieAcces: ține minte cheia fără spații; cu text gol o șterge', () => {
+    const l = lumeCheie();
+    assert(l.f.puneCheieAcces('  ' + CHEIE + '\n') === CHEIE && l.stoc.get('cheie_acces') === CHEIE, 'nu a salvat');
+    assert(l.f.cheieAcces() === CHEIE, 'cheieAcces');
+    l.f.puneCheieAcces('');
+    assert(!l.stoc.has('cheie_acces') && l.f.cheieAcces() === '', 'nu a șters');
+  });
+
+  test('eRefuzCheie recunoaște doar refuzul din cauza cheii', () => {
+    const f = lumeCheie().f.eRefuzCheie;
+    assert(f({ error: 'x', cod: 'cheie' }) && f({ error: 'x', cod: 'cheie_necreata' }), 'refuzuri nerecunoscute');
+    for (const r of [null, undefined, {}, { error: 'Cheie de acces lipsa' }, { cod: 'altceva' }, { uats: [] }, 'cheie', []]) {
+      assert(!f(r), 'trece drept refuz: ' + JSON.stringify(r));
+    }
+  });
+
+  test('Cheia din link e ținută minte și scoasă din adresă', () => {
+    const l = lumeCheie({ hash: '#cheie=' + CHEIE });
+    assert(l.f.preiaCheieDinLink() === true, 'nu a luat cheia');
+    assert(l.stoc.get('cheie_acces') === CHEIE, 'nu a salvat-o');
+    assert(JSON.stringify(l.adrese) === '["/emiterepv/"]', 'cheia a rămas în adresă: ' + JSON.stringify(l.adrese));
+    const codata = lumeCheie({ hash: '#cheie=a%20b' });
+    codata.f.preiaCheieDinLink();
+    assert(codata.stoc.get('cheie_acces') === 'a b', 'decodare');
+  });
+
+  test('Un link fără cheie nu atinge cheia deja pusă', () => {
+    for (const hash of ['', '#uat-12', '#altceva=1', '#cheie=', '#cheie=%20']) {
+      const l = lumeCheie({ hash, stoc: { cheie_acces: CHEIE } });
+      assert(l.f.preiaCheieDinLink() === false, 'a luat o cheie din ' + hash);
+      assert(l.stoc.get('cheie_acces') === CHEIE, 'cheia pusă a fost stricată de ' + hash);
+    }
+    const l = lumeCheie({ hash: '#uat-12' });
+    l.f.preiaCheieDinLink();
+    assert(l.adrese.length === 0, 'adresa unei primării nu trebuie atinsă');
+  });
+
+  await testAsync('apiPost trimite cheia în corp, nu în adresă', async () => {
+    const l = lumeCheie({ stoc: { cheie_acces: CHEIE }, raspuns: () => ({ ok: true }) });
+    await l.f.apiPost('save_note', { id: '7', note: 'text', baza: undefined });
+    assert(l.cereri.length === 1 && l.cereri[0].url === 'https://server.invalid/exec', 'adresa POST-ului');
+    const corp = JSON.parse(l.cereri[0].opt.body);
+    assert(corp.k === CHEIE && corp.action === 'save_note' && corp.id === '7' && corp.note === 'text' && !('baza' in corp), JSON.stringify(Object.keys(corp)));
+  });
+
+  await testAsync('apiPost: serverul refuză cheia → eroare limpede, fereastra cheii, fără a doua cale', async () => {
+    const l = lumeCheie({ stoc: { cheie_acces: 'veche' }, raspuns: () => ({ error: 'Cheie de acces lipsa sau gresita.', cod: 'cheie' }) });
+    let mesaj = '';
+    try { await l.f.apiPost('save_note', { id: '7', note: 'text' }); } catch (e) { mesaj = e.message; }
+    assert(/nu s-a salvat nimic/.test(mesaj), 'mesaj: ' + mesaj);
+    assert(l.cereri.length === 1, 'cereri: ' + l.cereri.length + ' (nota nu trebuie pusă și într-o adresă)');
+    assert(l.ferestre.length === 1 && l.ferestre[0].laCerere === true && l.ferestre[0].r.cod === 'cheie', 'fereastra cheii');
+  });
+
+  await testAsync('apiPost: dacă POST-ul nu trece, calea de rezervă duce cheia în adresă', async () => {
+    const l = lumeCheie({ stoc: { cheie_acces: CHEIE }, raspuns: (url, opt, nr) => { if (nr === 1) throw new Error('retea'); return { ok: true }; } });
+    await l.f.apiPost('save_contact', { id: '7', contact: '01.02.2027' });
+    assert(l.cereri.length === 2, 'cereri: ' + l.cereri.length);
+    assert(l.cereri[1].url === 'https://server.invalid/exec?k=' + CHEIE + '&action=save_contact&id=7&contact=01.02.2027', l.cereri[1].url.replace(CHEIE, '…'));
+    assert(l.ferestre.length === 0, 'fereastra cheii nu trebuia deschisă');
+  });
+
+  test('Refuzul din cauza cheii deschide fereastra: la sincronizare și la pornire', () => {
+    const s = corpFunctie('syncData');
+    assert(s.indexOf('if (eRefuzCheie(data)) cereCheieAcces(data, true);') > 0
+      && s.indexOf('if (eRefuzCheie(data)) cereCheieAcces(data, true);') < s.indexOf('if (data.error) throw new Error(data.error);'), 'syncData');
+    assert(corpFunctie('checkForUpdates').includes('if (eRefuzCheie(data)) { cereCheieAcces(data); return; }'), 'checkForUpdates');
+    assert(js.includes('const cheieDinLink = preiaCheieDinLink();'), 'pornirea nu ia cheia din link');
+    assert(/addEventListener\('hashchange', function\(\) \{\s*if \(preiaCheieDinLink\(\)\) \{[^}]*syncData\(\);/.test(js),
+      'linkul deschis cu aplicația deja pornită (fără reîncărcare) nu e preluat');
+  });
+
+  test('Fereastra cheii: salvarea goală nu șterge cheia pusă; „Mai târziu” nu mai întreabă de la sine', () => {
+    const s = corpFunctie('salveazaCheieAcces');
+    assert(s.indexOf("if (!scris) { showToast('Scrie cheia de acces'); return; }") > 0
+      && s.indexOf("if (!scris)") < s.indexOf('puneCheieAcces(scris)'), 'salvarea goală ajunge la puneCheieAcces');
+    assert(s.includes('syncData();'), 'după salvare cheia nu e verificată');
+    assert(corpFunctie('cereCheieAcces').includes('if (_cheieAmanata && !laCerere) return;'), 'amânarea');
+    assert(corpFunctie('cereCheieAcces').includes('msg.textContent = text'), 'mesajul trebuie pus ca text, nu ca HTML');
+  });
+
+  test('Elementele ferestrei și rândul din Setări există', () => {
+    for (const id of ['cheie-overlay', 'cheie-msg', 'cheie-input', 'info-cheie']) {
+      assert(html.includes(`id="${id}"`), `#${id} lipsește`);
+    }
+    assert(html.includes('onclick="cereCheieAcces(null,true)"'), 'butonul „Schimbă” din Setări');
+    assert(corpFunctie('showSetariTab').includes('arataStareCheie();'), 'starea cheii nu e arătată în Setări → Info');
+  });
+
+  test('Nicio cheie scrisă în depozit', () => {
+    const fs = require('fs');
+    for (const fisier of ['index.html', 'sw.js', 'CLAUDE.md', 'README.md', 'manifest.json']) {
+      const text = fs.readFileSync(fisier, 'utf8');
+      assert(!/#cheie=[A-Za-z0-9]{12,}/.test(text) && !/[?&]k=[A-Za-z0-9]{12,}/.test(text), 'o cheie pare scrisă în ' + fisier);
+    }
+    assert(/const CHEIE_LS = 'cheie_acces';/.test(js), 'numele din localStorage');
   });
 }
 

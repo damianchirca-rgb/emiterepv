@@ -116,5 +116,19 @@ pentru fluxul complet de update testează pe GitHub Pages).
   iar fișa primăriei arată „· prelungit” și rândul „Urmează”. Unul deja
   expirat rămâne „expirat”, chiar dacă are urmaș. Textul din `urmator` intră
   în pagină doar prin `escHtml`. Teste: secțiunea 8 din `tests/check.js`.
+- **Cheia de acces** (v12.6): serverul răspunde doar cererilor care aduc cheia
+  de acces. Cheia NU stă în acest depozit (e public) și nu se scrie nicăieri în
+  el: se pune o singură dată pe telefon — din linkul `…/emiterepv/#cheie=…`
+  (`preiaCheieDinLink`, la pornire și la `hashchange`; partea de după `#` nu
+  pleacă spre niciun server și e scoasă din adresă) sau scrisă în fereastra
+  `#cheie-overlay` — și rămâne în `localStorage['cheie_acces']`.
+  **Orice cerere GET către server începe cu `apiQ()`** (pune `k=…` în adresă),
+  niciodată direct cu `API_URL`; POST-ul din `apiPost` duce cheia în corp.
+  Un răspuns cu `cod` care începe cu „cheie" (`eRefuzCheie`) deschide fereastra
+  (`cereCheieAcces`): la sincronizare, la verificarea de la pornire și la
+  salvare. Setări → Info arată dacă cheia e pusă și are „Schimbă". Fără cheie
+  pe telefon cererile pleacă la fel ca înainte de v12.6. Teste: secțiunea 9 din
+  `tests/check.js` (testul „Nicio cerere… pe lângă apiQ()" pică dacă cineva
+  adaugă o cerere construită direct din `API_URL`).
 - Commit-uri mici, push la fiecare sesiune după commit-uri (push-ul E
   deploy-ul).
