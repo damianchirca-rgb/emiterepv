@@ -106,5 +106,15 @@ pentru fluxul complet de update testează pe GitHub Pages).
   noapte) răspunsul vine în 12–22 s; altfel în 2–3 s. Celelalte cereri au
   `fetchWT` (20 s, 3 încercări) sau nicio limită. Testele rulează funcția pe
   bune, cu un `fetch` de probă (secțiunea 7 din `tests/check.js`).
+- **Contracte prelungite** (v12.5): aplicația de pe calculator poate trece
+  din timp actul adițional / contractul pentru perioada următoare, în câmpul
+  `urmator` al contractului în vigoare (îi ia locul singur la termen).
+  Contractele ajung aici întregi (`u._contracte`), deci și `urmator`.
+  `contractPrelungitPana(c)` întoarce încetarea contractului următor sau `''`.
+  Un contract prelungit nu se numără la „Contracte expiră (<30 zile)” (apare
+  dedesubt, la prelungite), `getContractExpiry` ia încetarea celui următor,
+  iar fișa primăriei arată „· prelungit” și rândul „Urmează”. Unul deja
+  expirat rămâne „expirat”, chiar dacă are urmaș. Textul din `urmator` intră
+  în pagină doar prin `escHtml`. Teste: secțiunea 8 din `tests/check.js`.
 - Commit-uri mici, push la fiecare sesiune după commit-uri (push-ul E
   deploy-ul).

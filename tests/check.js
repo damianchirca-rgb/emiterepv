@@ -302,6 +302,50 @@ async function testeReincercare() {
     assert(limita >= 25000 && limita <= 60000, `UATS_LIMITA_MS = ${limita}: sub 25 s ar tăia refacerea listei (12–22 s), peste 60 s nu mai ajută`);
     assert(incercari === 2, `UATS_INCERCARI = ${incercari}`);
   });
+
+  testeContractUrmator();
+}
+
+// ─── 8. CONTRACTE PRELUNGITE (v12.5) ─────────────────────────
+// Un contract care are deja contractul următor trecut pe calculator (câmpul
+// `urmator`) nu mai e „de expirat". Funcțiile sunt rulate aici pe bune, pe date
+// fictive.
+function testeContractUrmator() {
+  console.log('\n📋 8. Contracte prelungite (contractul următor e trecut pe calculator)');
+  const URM = { contract_nr: 'ACT ADITIONAL NR. 5', data_incepere: '31.12.2099', data_incetare: '31.12.2100 00:00', valoare_lunara: '700' };
+
+  test('contractPrelungitPana: încetarea contractului următor, doar dacă are număr', () => {
+    const f = new Function(corpFunctie('contractPrelungitPana') + '\nreturn contractPrelungitPana;')();
+    assert(f({ data_incetare: '31.12.2099', urmator: URM }) === '31.12.2100', 'nu întoarce încetarea urmașului');
+    for (const c of [{}, null, { urmator: null }, { urmator: {} }, { urmator: { contract_nr: '  ', data_incetare: '31.12.2100' } }, { urmator: 'text' }]) {
+      assert(f(c) === '', 'un contract fără urmaș (sau cu urmaș fără număr) trece drept prelungit: ' + JSON.stringify(c));
+    }
+  });
+
+  test('getContractExpiry: la un contract prelungit contează încetarea celui următor', () => {
+    const f = new Function(corpFunctie('contractPrelungitPana') + '\n' + corpFunctie('getContractExpiry') + '\nreturn getContractExpiry;')();
+    const an = (u) => { const d = f(u); return d ? d.getFullYear() : null; };
+    assert(an({ _contracte: [{ data_incetare: '31.12.2099' }] }) === 2099, 'contract obișnuit');
+    assert(an({ _contracte: [{ data_incetare: '31.12.2099', urmator: URM }] }) === 2100, 'contract prelungit');
+    assert(an({ _contracte: [{ data_incetare: '31.12.2099', urmator: URM }, { data_incetare: '30.06.2099' }] }) === 2099, 'cel mai apropiat dintre două contracte');
+    assert(an({ _contracte: [] }) === null && an({}) === null, 'fără contracte');
+  });
+
+  test('„Contracte expiră (<30 zile)" nu numără contractele prelungite, dar le arată', () => {
+    const c = corpFunctie('renderStats');
+    assert(c.includes('if (contractPrelungitPana(c)) prelungiteList.push({ u, c, zile });'), 'prelungitele se numără încă la „expiră”');
+    assert(c.includes('else generatList.push({ u, c, zile });'), 'lista celor care expiră');
+    assert(c.includes("prelungite — contractul următor e trecut"), 'prelungitele nu apar în listă');
+    assert(c.includes('escHtml(contractPrelungitPana(item.c))'), 'data până la care e prelungit nu trece prin escHtml');
+  });
+
+  test('Fișa primăriei arată „prelungit” și ce urmează, cu textul trecut prin escHtml', () => {
+    const c = corpFunctie('openUat');
+    assert(c.includes("const prelungit = !!prelungitPana && !(dExp!==null && dExp<0);"), 'un contract deja expirat nu are voie să pară prelungit');
+    assert(c.includes("prelungit?' · prelungit'"), 'eticheta „prelungit”');
+    assert(c.includes('escHtml(c.urmator.contract_nr)'), 'numărul contractului următor nu trece prin escHtml');
+    assert(c.includes('${urmeazaHtml}'), 'rândul „Urmează” nu e pus în card');
+  });
 }
 
 // ─── REZULTAT FINAL ─────────────────────────────────────────

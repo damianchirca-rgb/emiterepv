@@ -839,10 +839,19 @@
 <script>
 
 // ─── CONFIG ────────────────────────────────────────────────
-const APP_VERSION = 'v12.4';
+const APP_VERSION = 'v12.5';
 const APP_NAME    = 'Mentenanță';
 
 const CHANGELOG = [
+  {
+    version: 'v12.5',
+    data: '08.12.2026',
+    titlu: 'Contractele prelungite nu mai apar ca „expiră”',
+    items: [
+      'Un contract care are deja actul adițional / contractul următor trecut pe calculator nu mai intră la „Contracte expiră (<30 zile)” — apare dedesubt, la prelungite',
+      'În fișa primăriei, contractul arată „prelungit” și ce urmează (numărul, perioada, valoarea)'
+    ]
+  },
   {
     version: 'v12.4',
     data: '04.12.2026',
@@ -2122,13 +2131,24 @@ function escHtml(s) {
 }
 
 // ─── FILTERING ─────────────────────────────────────────────
-// Extrage data expirare contract activ (DD.MM.YYYY -> Date)
+// Contractul are urmașul trecut în aplicația de pe calculator („Act adițional /
+// contract următor": îi ia locul singur la termen). Întoarce data până la care
+// e acoperită primăria (încetarea urmașului, DD.MM.YYYY) sau '' dacă nu are.
+function contractPrelungitPana(c) {
+  const u = c && c.urmator;
+  if (!u || typeof u !== 'object' || !String(u.contract_nr || '').trim()) return '';
+  return String(u.data_incetare || '').split(' ')[0];
+}
+
+// Extrage data expirare contract activ (DD.MM.YYYY -> Date); la un contract
+// prelungit contează încetarea contractului următor
 function getContractExpiry(u) {
   const contracte = u._contracte || [];
   let earliest = null;
   contracte.forEach(function(c) {
-    if (!c.data_incetare) return;
-    const parts = c.data_incetare.split('.');
+    const pana = contractPrelungitPana(c) || String(c.data_incetare || '').split(' ')[0];
+    if (!pana) return;
+    const parts = pana.split('.');
     if (parts.length !== 3) return;
     const d = new Date(parts[2], parts[1]-1, parts[0]);
     if (!isNaN(d) && (earliest === null || d < earliest)) earliest = d;
@@ -2307,8 +2327,10 @@ function renderStats() {
   });
   const urgente = urgenteList.length;
 
-  // Contracte care expira in urmatoarele 30 zile
+  // Contracte care expira in urmatoarele 30 zile. Cele care au deja contractul
+  // următor trecut (pe calculator) nu se numără: se arată separat, ca prelungite
   const generatList = [];
+  const prelungiteList = [];
   uats.forEach(u => {
     (u._contracte || []).forEach(c => {
       if (!c.data_incetare) return;
@@ -2319,7 +2341,8 @@ function renderStats() {
       const today = new Date(); today.setHours(0,0,0,0);
       const zile = Math.floor((exp - today) / (1000*60*60*24));
       if (zile >= 0 && zile <= 30) {
-        generatList.push({ u, c, zile });
+        if (contractPrelungitPana(c)) prelungiteList.push({ u, c, zile });
+        else generatList.push({ u, c, zile });
       }
     });
   });
@@ -2396,6 +2419,18 @@ function renderStats() {
             + '</div>';
         }).join('')
       : '<div style="font-size:12px;color:var(--activ);padding:8px">✅ Niciun contract nu expiră în 30 zile</div>';
+    // Prelungite: contractul următor e trecut pe calculator și îi ia locul singur
+    if (prelungiteList.length) {
+      generatEl.innerHTML += '<div style="font-size:11px;color:var(--text3);margin:10px 0 8px;padding:0 2px">' + prelungiteList.length + ' prelungite — contractul următor e trecut</div>'
+        + prelungiteList.map(item => {
+            const id = item.u['ID'];
+            return '<div onclick="openUat(' + id + ')" style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;background:var(--surface2);border-radius:8px;margin-bottom:6px;cursor:pointer;border-left:3px solid var(--activ)">'
+              + '<div><div style="font-size:13px;font-weight:600">' + escHtml(getField(item.u, 'Localitate')) + '</div>'
+              + '<div style="font-size:10px;color:var(--text3)">' + escHtml(getField(item.u, 'Judet')) + ' · curent până la ' + escHtml(item.c.data_incetare) + '</div></div>'
+              + '<span style="font-size:11px;font-weight:700;color:var(--activ)">→ ' + escHtml(contractPrelungitPana(item.c)) + '</span>'
+              + '</div>';
+          }).join('');
+    }
   }
 
   // Afiseaza statistici luna curenta
@@ -2638,8 +2673,12 @@ function openUat(id) {
       const serie = c.firma_id==='f1' ? 'DLY' : 'DLYT';
       const cif   = c.firma_id==='f1' ? '29453955' : '29453956';
       const dExp = getDaysUntil(c.data_incetare);
-      const expCol = dExp===null?'var(--text)':dExp<0?'var(--eroare)':dExp<60?'var(--eroare)':dExp<180?'var(--inactiv)':'var(--activ)';
-      const expLbl = dExp===null?'':dExp<0?' · expirat':dExp===0?' · AZI':` · ${dExp}z`;
+      // Contractul următor e trecut pe calculator: nu mai e „pe roșu" cât nu a expirat
+      const prelungitPana = contractPrelungitPana(c);
+      const prelungit = !!prelungitPana && !(dExp!==null && dExp<0);
+      const expCol = prelungit?'var(--activ)':dExp===null?'var(--text)':dExp<0?'var(--eroare)':dExp<60?'var(--eroare)':dExp<180?'var(--inactiv)':'var(--activ)';
+      const expLbl = prelungit?' · prelungit':dExp===null?'':dExp<0?' · expirat':dExp===0?' · AZI':` · ${dExp}z`;
+      const urmeazaHtml = prelungitPana ? `<div class="detail-row"><div class="detail-label">Urmează</div><div class="detail-value" style="font-size:11px;color:var(--activ)">${escHtml(c.urmator.contract_nr)}<br>${escHtml(String(c.urmator.data_incepere||'').substring(0,10))} → ${escHtml(prelungitPana)}${c.urmator.valoare_lunara?' · '+escHtml(c.urmator.valoare_lunara)+' Lei/lună':''}</div></div>` : '';
       const valoare = c.valoare_lunara ? `<div style="font-size:22px;font-weight:700;color:var(--activ);text-align:right">${c.valoare_lunara} Lei/lună</div>` : '';
 
       // Fisiere scanate active
@@ -2684,6 +2723,7 @@ function openUat(id) {
         <div class="detail-row"><div class="detail-label">Data contract</div><div class="detail-value mono">${(c.data_contract||'—').substring(0,10)}</div></div>
         ${c.data_inceput?`<div class="detail-row"><div class="detail-label">Data început</div><div class="detail-value mono">${c.data_inceput.substring(0,10)}</div></div>`:''}
         <div class="detail-row"><div class="detail-label">Data încetare</div><div class="detail-value mono" style="color:${expCol}">${(c.data_incetare||'—').substring(0,10)}${expLbl}</div></div>
+        ${urmeazaHtml}
         ${fisiereScanateHtml}
         ${fisiereArhivateHtml}
       </div>`;
