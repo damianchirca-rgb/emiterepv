@@ -305,6 +305,7 @@ async function testeReincercare() {
 
   testeContractUrmator();
   await testeCheieAcces();
+  testeFacturi();
 }
 
 // ─── 8. CONTRACTE PRELUNGITE (v12.5) ─────────────────────────
@@ -494,6 +495,308 @@ async function testeCheieAcces() {
       assert(!/#cheie=[A-Za-z0-9]{12,}/.test(text) && !/[?&]k=[A-Za-z0-9]{12,}/.test(text), 'o cheie pare scrisă în ' + fisier);
     }
     assert(/const CHEIE_LS = 'cheie_acces';/.test(js), 'numele din localStorage');
+  });
+}
+
+// ─── 10. FACTURILE, LUNA URMĂTOARE, TOTALUL, „DESCHIS (PROBABIL)” (v12.7) ───
+// Telefonul arată facturile după aceleași reguli ca aplicația de pe calculator.
+// Blocul de reguli din index.html e rulat aici pe bune, pe date fictive.
+const REGULI_FACTURI = ['numLei', 'fmtLei', 'cateFacturi', 'stareFactura', 'sumeFactura', 'prinCeIncasata', 'ziDinText',
+  'lunaBuna', 'lunaMutata', 'lunaZilei', 'lunaInCuvinte', 'limiteLuna', 'regulaLuniiCurata', 'regulaLuniiPune',
+  'regulaLuniiAcum', 'primaLunaRegula', 'stareLunaRegula', 'lunaFacturiiInIstorice', 'facturaLunii',
+  'facturileContractului', 'contractePentruNumarare', 'contractActivInLuna', 'numaraFacturiLuna', 'contractVirtual',
+  'lantContracte', 'stapanLuna', 'detinatoriLuna', 'totalMentenantaLuna', 'neincasateUat', 'facturiHtmlUat',
+  'oraLocala', 'deschidereText', 'deschidereLamurire', 'deschidereHtml', 'escHtml', 'idUat', 'uatActiv'];
+
+function reguliFacturi(tinut) {
+  const a = js.indexOf('function escHtml('), b = js.indexOf('// ─── FILTERING');
+  assert(a > 0 && b > a, 'blocul de reguli (de la escHtml la „FILTERING”) lipsește');
+  const ls = {
+    date: Object.assign({}, tinut || {}),
+    getItem(k) { return Object.prototype.hasOwnProperty.call(this.date, k) ? this.date[k] : null; },
+    setItem(k, v) { this.date[k] = String(v); }
+  };
+  const api = new Function('localStorage', corpFunctie('getField') + '\n' + js.slice(a, b) +
+    '\nreturn { ' + REGULI_FACTURI.join(', ') + ' };')(ls);
+  api.ls = ls;
+  return api;
+}
+
+function testeFacturi() {
+  console.log('\n📋 10. Facturile, luna următoare, totalul și „deschis (probabil)”');
+  const egal = (a, b, ce) => assert(JSON.stringify(a) === JSON.stringify(b), `${ce}: ${JSON.stringify(a)} în loc de ${JSON.stringify(b)}`);
+  const MAI = new Date(2099, 4, 20, 10, 0, 0);          // „azi” pentru probe: 20.05.2099
+  const primarie = (id, date) => Object.assign({ ID: id, Localitate: 'Testville ' + id, CodJudet: 'TS', BeneficiarActiv: 'DA' }, date);
+  const contract = (date) => Object.assign({ firma_id: 'f1', contract_nr: 'TST-1', data_incepere: '01.01.2099',
+    data_incetare: '31.12.2099', valoare_lunara: '700', istorice: {} }, date);
+
+  const STARI = [['incasata', 'platita'], ['achitata', 'platita'], ['platita', 'platita'], [' Incasata ', 'platita'],
+    ['partial', 'partial'], ['partial achitata (300 Lei)', 'partial'], ['parțial', 'partial'],
+    ['stornata', 'anulata'], ['anulata', 'anulata'], ['emisa', 'emisa'], ['', 'emisa'], [null, 'emisa'], ['de verificat', 'emisa']];
+  const SUME = [
+    [['incasata', '600', ''], { stare: 'platita', valoare: 600, incasat: 600, rest: 0 }],
+    [['achitata', '600', ''], { stare: 'platita', valoare: 600, incasat: 600, rest: 0 }],
+    [['emisa', '600', ''], { stare: 'emisa', valoare: 600, incasat: 0, rest: 600 }],
+    [['emisa', '', ''], { stare: 'emisa', valoare: 0, incasat: 0, rest: 0 }],
+    [['partial achitata (300 Lei)', '700', ''], { stare: 'partial', valoare: 700, incasat: 300, rest: 400 }],
+    [['partial', '700', '250,5'], { stare: 'partial', valoare: 700, incasat: 250.5, rest: 449.5 }],
+    [['partial', '700', '900'], { stare: 'partial', valoare: 700, incasat: 700, rest: 0 }],
+    [['stornata', '600', '600'], { stare: 'anulata', valoare: 600, incasat: 0, rest: 0 }]
+  ];
+  const PRIN_CE = [
+    [{ data_incasare_sursa: 'extras Descărcări', data_incasare: '17.12.2099' }, 'din extrasul de cont · pusă de aplicație'],
+    [{ data_incasare_sursa: 'extras Descărcări (după sumă)' }, 'din extrasul de cont, după sumă · pusă de aplicație'],
+    [{ data_incasare_sursa: 'extras importat' }, 'din extrasul de cont · importat de tine'],
+    [{ fisier_extras: 'extras_test.pdf' }, 'din extrasul de cont · importat de tine'],
+    [{ data_incasare_sursa: 'OPME extras' }, 'confirmată de extrasul de cont'],
+    [{ data_incasare_sursa: 'OPME extras (dedus)' }, 'confirmată de extrasul de cont, după sumă'],
+    [{ data_incasare_sursa: 'jurnal extrase' }, 'confirmată de extrasul de cont'],
+    [{ data_incasare_sursa: 'OPME', sb_verificat: true }, 'din SmartBill · data din OPME'],
+    [{ data_incasare_sursa: 'OPME' }, 'nu se știe prin ce · data din OPME'],
+    [{ data_incasare_sursa: 'raport SmartBill 03.11.2099' }, 'din SmartBill (raport)'],
+    [{ data_incasare_sursa: 'SmartBill' }, 'din SmartBill'],
+    [{ data_incasare_sursa: 'manual' }, 'de mână'],
+    [{ data_incasare_sursa: 'altceva' }, 'altceva'],
+    [{ observatie_plata: 'adusă de primar' }, 'de mână'],
+    [{ data_incasare: '01.02.2099' }, 'de mână (probabil)'],
+    [{ sb_data_verificare: '01.02.2099' }, 'din SmartBill (probabil)'],
+    [{ data_incasare: '01.02.2099', sb_gasit: true }, 'de mână sau din SmartBill'],
+    [{}, 'nu se știe prin ce']
+  ];
+
+  test('Starea facturii: „incasata” / „achitata” / „platita” = încasată (până la v12.6 doar „achitata”)', () => {
+    const r = reguliFacturi();
+    for (const [st, asteptat] of STARI) assert(r.stareFactura(st) === asteptat, `„${st}” → ${r.stareFactura(st)}, nu ${asteptat}`);
+    assert(!js.includes("status_factura === 'achitata'") && !js.includes("s==='achitata'"), 'a rămas o comparație veche doar cu „achitata”');
+  });
+
+  test('Cât s-a încasat și cât a rămas dintr-o factură', () => {
+    const r = reguliFacturi();
+    for (const [args, asteptat] of SUME) egal(r.sumeFactura(...args), asteptat, 'sumeFactura(' + args.join(', ') + ')');
+    assert(r.fmtLei(41833) === '41.833 lei' && r.fmtLei(1234.5) === '1.234,5 lei' && r.fmtLei(0) === '0 lei' && r.fmtLei(600.05) === '600,05 lei', 'fmtLei');
+    assert(r.cateFacturi(1) === '1 factură' && r.cateFacturi(3) === '3 facturi' && r.cateFacturi(20) === '20 de facturi' && r.cateFacturi(119) === '119 facturi', 'cateFacturi');
+  });
+
+  test('Prin ce a fost încasată: extras, SmartBill, de mână — fără să se inventeze', () => {
+    const r = reguliFacturi();
+    for (const [f, asteptat] of PRIN_CE) assert(r.prinCeIncasata(f) === asteptat, `${JSON.stringify(f)} → „${r.prinCeIncasata(f)}”, nu „${asteptat}”`);
+  });
+
+  test('Aceleași răspunsuri ca aplicația de pe calculator (când e lângă acest folder)', () => {
+    const cale = '../pv_app_fixed/pv_app_fixed/react-ui/src/App.jsx';
+    if (!fs.existsSync(cale)) { console.log('     (aplicația de pe calculator nu e lângă acest folder — comparația e sărită)'); return; }
+    const sursa = fs.readFileSync(cale, 'utf8').replace(/\r\n/g, '\n');
+    const bucata = (inceput, sfarsit) => {
+      const a = sursa.indexOf(inceput);
+      assert(a >= 0, 'nu mai găsesc în App.jsx: ' + inceput);
+      const b = sursa.indexOf(sfarsit, a);
+      return sursa.slice(a, b + sfarsit.length);
+    };
+    const calc = new Function([
+      bucata('const estePlatita = ', '\n'), bucata('const stareFactura = st => {', '\n};'),
+      bucata('function prinCeIncasata(f) {', '\n}\n'), bucata('const numLei = x => {', '\n};'),
+      bucata('const sumeFactura = (', '\n};')
+    ].join('\n') + '\nreturn { stareFactura, sumeFactura, prinCeIncasata };')();
+    const r = reguliFacturi();
+    for (const [st] of STARI) assert(r.stareFactura(st) === calc.stareFactura(st), `stareFactura(„${st}”) diferă de calculator`);
+    for (const [args] of SUME) egal(r.sumeFactura(...args), calc.sumeFactura(...args), 'sumeFactura(' + args.join(', ') + ') față de calculator');
+    for (const [f] of PRIN_CE) assert(r.prinCeIncasata(f) === calc.prinCeIncasata(f).scurt, `prinCeIncasata(${JSON.stringify(f)}) diferă de calculator`);
+  });
+
+  test('Luna unei facturi e cheia din istoric, nu data ei', () => {
+    const r = reguliFacturi();
+    const c = contract({ nr_factura: 'TST0811', data_factura: '25.08.2099', status_factura: 'emisa',
+      istorice: { '2099-08': { nr_factura: 'TST0811', data_factura: '25.08.2099', status_factura: 'incasata' } } });
+    assert(r.facturaLunii(c, '2099-08').status_factura === 'incasata', 'factura lunii vine din istoric');
+    egal(r.facturaLunii(c, '2099-09'), {}, 'numărul din rădăcină, deja pe august, nu se împrumută pe septembrie');
+    // date vechi: factura doar în rădăcină → luna din data ei
+    const vechi = contract({ nr_factura: 'TST0001', data_factura: '03.03.2099', status_factura: 'emisa' });
+    assert(r.facturaLunii(vechi, '2099-03').nr_factura === 'TST0001', 'factura din rădăcină, pe luna datei ei');
+    egal(r.facturaLunii(vechi, '2099-04'), {}, 'nu și pe altă lună');
+    egal(Object.keys(r.facturileContractului(vechi)), ['2099-03'], 'lista facturilor unui contract vechi');
+    egal(Object.keys(r.facturileContractului(c)), ['2099-08'], 'aceeași factură nu apare de două ori');
+    // luna din istoric fără număr nu cade pe rădăcină
+    const gol = contract({ nr_factura: 'TST0002', data_factura: '05.05.2099', istorice: { '2099-05': {} } });
+    egal(r.facturaLunii(gol, '2099-05'), {}, 'luna există în istoric, fără factură');
+  });
+
+  test('Facturarea în luna următoare: regula, ținută minte pe telefon', () => {
+    const r = reguliFacturi();
+    egal(r.regulaLuniiCurata({ toate_de_la: '2100-01', uat: { '7': '2099-12', '8': 'decembrie', '': '2099-11', '9': '2099-13' } }),
+      { toate_de_la: '2100-01', uat: { '7': '2099-12' } }, 'ce nu e lună se aruncă');
+    egal(r.regulaLuniiCurata(null), { toate_de_la: '', uat: {} }, 'fără setare');
+    assert(r.primaLunaRegula('7') === '', 'fără regulă nu e nimeni sub ea');
+    assert(r.regulaLuniiPune({ toate_de_la: '2100-01', uat: { '7': '2099-12' } }) === true, 'regula primită');
+    assert(r.primaLunaRegula('7') === '2099-12' && r.primaLunaRegula(7) === '2099-12' && r.primaLunaRegula('8') === '2100-01', 'cea mai devreme dintre luna ei și a tuturor');
+    // un răspuns fără regulă (server vechi) sau cu null (fișier necitit) nu o șterge pe cea știută
+    assert(r.regulaLuniiPune(null) === false && r.regulaLuniiPune(undefined) === false && r.primaLunaRegula('7') === '2099-12', 'regula a fost ștearsă de un răspuns fără ea');
+    // telefonul o ține minte și o găsește la următoarea deschidere, fără rețea
+    const altaData = reguliFacturi(r.ls.date);
+    assert(altaData.primaLunaRegula('7') === '2099-12' && altaData.primaLunaRegula('8') === '2100-01', 'regula nu e luată din ce ține minte telefonul');
+    // un localStorage stricat nu oprește nimic
+    assert(reguliFacturi({ regula_lunii_cache: '{stricat' }).primaLunaRegula('7') === '', 'JSON stricat în localStorage');
+
+    const dec = new Date(2099, 11, 30), ian = new Date(2100, 0, 5), feb = new Date(2100, 1, 5);
+    egal(r.stareLunaRegula('2099-12', dec, '2099-12'), { decalata: true, prea_devreme: true, la_termen: false, se_emite_in: '2100-01' }, 'luna în curs');
+    egal(r.stareLunaRegula('2099-12', ian, '2099-12'), { decalata: true, prea_devreme: false, la_termen: true, se_emite_in: '2100-01' }, 'luna de după');
+    egal(r.stareLunaRegula('2099-12', feb, '2099-12'), { decalata: true, prea_devreme: false, la_termen: false, se_emite_in: '2100-01' }, 'rămasă în urmă');
+    egal(r.stareLunaRegula('2099-12', dec, '2100-01'), { decalata: false, prea_devreme: false, la_termen: false, se_emite_in: '2099-12' }, 'luna dinaintea regulii');
+    egal(r.stareLunaRegula('2099-12', dec, ''), { decalata: false, prea_devreme: false, la_termen: false, se_emite_in: '2099-12' }, 'fără regulă');
+    assert(r.lunaMutata('2099-12', 1) === '2100-01' && r.lunaMutata('2100-01', -1) === '2099-12' && r.lunaInCuvinte('2099-12') === 'decembrie 2099', 'lunile');
+  });
+
+  test('Numărătoarea lunii, ca în Dashboard-ul de pe calculator', () => {
+    const r = reguliFacturi();
+    const factura = (nr, stare) => ({ '2099-05': { nr_factura: nr, data_factura: '10.05.2099', status_factura: stare, valoare: '700' } });
+    const lista = [
+      primarie(1, { _contracte: [contract({ istorice: factura('TST0101', 'incasata') })] }),
+      primarie(2, { _contracte: [contract({ istorice: factura('TST0102', 'emisa') })] }),
+      primarie(3, { _contracte: [contract({})] }),                                            // de emis
+      primarie(4, { _contracte: [contract({ data_incetare: '30.04.2099' })] }),               // contract expirat
+      primarie(5, { BeneficiarActiv: 'NU', _contracte: [contract({})] }),                     // inactivă: nu se numără
+      // act adițional nou: factura lunii a rămas pe copia din arhivă → nu e „de emis”
+      primarie(6, { _contracte: [contract({ contract_nr: 'TST-2', data_incepere: '15.05.2099' })],
+                    _contracteArhiva: [contract({ data_incetare: '14.05.2099', istorice: factura('TST0106', 'achitata') })] }),
+      primarie(7, { _contracte: [contract({ data_incepere: '15.06.2099' })] }),               // neînceput: nu se numără
+      primarie(8, { _contracte: [contract({})] }),                                            // sub regulă: luna următoare
+      // aceeași factură pe contractul în vigoare și pe copia din arhivă: o singură dată
+      primarie(9, { _contracte: [contract({ istorice: factura('tst0109', 'emisa') })],
+                    _contracteArhiva: [contract({ istorice: factura('TST0109', 'incasata') })] }),
+      primarie(10, { _contracte: [contract({ istorice: factura('TST0110', 'stornata') })] }),
+      primarie(11, { _contracte: [contract({ istorice: factura('TST0111', 'partial achitata (300 Lei)') }), contract({ firma_id: 'f2' })] }),
+      // o copie din arhivă fără factura lunii nu e niciodată „de emis”
+      primarie(12, { _contracte: [], _contracteArhiva: [contract({ istorice: { '2099-04': { nr_factura: 'TST0098' } } })] })
+    ];
+    const n = r.numaraFacturiLuna(lista, '2099-05', MAI, id => id === '8');
+    egal({ emise: n.emise, incasate: n.incasate, neincasate: n.neincasate, stornate: n.stornate },
+      { emise: 6, incasate: 3, neincasate: 2, stornate: 1 }, 'facturile lunii');
+    egal(n.deEmis, ['Testville 3', 'Testville 11'], 'de emis');
+    egal(n.expirate, ['Testville 4'], 'cu contractul expirat');
+    egal(n.lunaUrmatoare, ['Testville 8'], 'se facturează în luna următoare');
+    // fără regulă, primăria 8 e „de emis”
+    egal(r.numaraFacturiLuna(lista, '2099-05', MAI).deEmis, ['Testville 3', 'Testville 8', 'Testville 11'], 'fără regulă');
+    assert(corpFunctie('renderStats').includes('numaraFacturiLuna(uats, lunaCurenta, now, function(id)'), 'Dashboard-ul nu folosește numărătoarea');
+    assert(corpFunctie('renderStats').includes('stareLunaRegula(lunaCurenta, now, primaLunaRegula(id)).prea_devreme'), 'Dashboard-ul nu ține seama de luna următoare');
+  });
+
+  test('Total mentenanță, ca pe calculator: primării active, luna pe un singur contract', () => {
+    const r = reguliFacturi();
+    const total = (lista) => { const t = r.totalMentenantaLuna(lista, '2099-05'); return [t.total, t.randuri.length]; };
+    egal(total([primarie(1, { _contracte: [contract({})] })]), [700, 1], 'un contract');
+    egal(total([primarie(1, { BeneficiarActiv: 'NU', _contracte: [contract({})] })]), [0, 0], 'primăria inactivă nu intră');
+    egal(total([primarie(1, { _contracte: [contract({ data_incetare: '30.04.2099' })] })]), [0, 0], 'contract încheiat înaintea lunii');
+    egal(total([primarie(1, { _contracte: [contract({ data_incepere: '01.06.2099' })] })]), [0, 0], 'contract început după lună');
+    egal(total([primarie(1, { _contracte: [contract({ valoare_lunara: '' })] })]), [0, 0], 'fără valoare scrisă nicăieri');
+    egal(total([primarie(1, { _contracte: [contract({ valoare_lunara: '' })], _contracteArhiva: [contract({ valoare_lunara: '500', data_incetare: '31.12.2098' })] })]),
+      [500, 1], 'valoarea lipsă se ia de pe contractul din arhivă al aceleiași firme');
+    egal(total([primarie(1, { _contracte: [contract({}), contract({ firma_id: 'f2', valoare_lunara: '350,5' })] })]), [1050.5, 2], 'două firme');
+    // luna de trecere, fără factură: se numără o singură dată, pe contractul cu cele mai multe zile
+    const vechi = (date) => contract(Object.assign({ contract_nr: 'TST-VECHI', valoare_lunara: '500', data_incepere: '01.01.2098',
+      istorice: { '2099-04': { nr_factura: 'TST0098' } } }, date));
+    egal(total([primarie(1, { _contracte: [contract({ contract_nr: 'TST-NOU', data_incepere: '15.05.2099' })],
+      _contracteArhiva: [vechi({ data_incetare: '14.05.2099' })] })]), [700, 1], 'cel nou are 17 zile din 31');
+    egal(total([primarie(1, { _contracte: [contract({ contract_nr: 'TST-NOU', data_incepere: '25.05.2099' })],
+      _contracteArhiva: [vechi({ data_incetare: '24.05.2099' })] })]), [500, 1], 'cel vechi are 24 de zile din 31');
+    // ... iar cu factura lunii pe cel vechi, luna e a lui
+    egal(total([primarie(1, { _contracte: [contract({ contract_nr: 'TST-NOU', data_incepere: '15.05.2099' })],
+      _contracteArhiva: [vechi({ data_incetare: '14.05.2099', istorice: { '2099-05': { nr_factura: 'TST0105', status_factura: 'emisa' } } })] })]),
+      [500, 1], 'factura lunii e pe contractul din arhivă');
+    // contractul următor, trecut din timp, se numără din ziua preluării
+    egal(total([primarie(1, { _contracte: [contract({ data_incetare: '30.04.2099',
+      urmator: { contract_nr: 'TST-URM', data_incepere: '30.04.2099', data_incetare: '30.04.2100', valoare_lunara: '900' } })] })]),
+      [900, 1], 'contractul următor');
+    egal(r.totalMentenantaLuna([primarie(1, { _contracte: [contract({}), contract({ firma_id: 'f2', valoare_lunara: '300' })] }),
+      primarie(2, { _contracte: [contract({})] })], '2099-05').peFirma, { f1: 1400, f2: 300 }, 'pe firme');
+    const c = corpFunctie('renderMentenanta');
+    assert(c.includes('totalMentenantaLuna(uats, luna)'), 'ecranul Mentenanță nu folosește socoteala de pe calculator');
+    assert(c.includes('escHtml(r.loc)') && c.includes('escHtml(r.id)'), 'numele primăriei nu trece prin escHtml');
+  });
+
+  test('Fișa primăriei → Facturi: stare, prin ce, facturi extra, ce a rămas de încasat', () => {
+    const r = reguliFacturi();
+    const u = primarie(1, {
+      _contracte: [contract({ istorice: {
+        '2099-04': { nr_factura: 'TST0201', data_factura: '03.04.2099', status_factura: 'incasata', valoare: '600',
+                     data_incasare: '17.04.2099', data_incasare_sursa: 'extras Descărcări', fisier_factura: 'Factura_TST0201.pdf' },
+        '2099-05': { nr_factura: 'TST0202', data_factura: '03.05.2099', status_factura: 'emisa', valoare: '600' } } })],
+      _facturiExtra: [
+        { nr_factura: 'TST0301', data: '10.02.2098', suma: 1200, status: 'emisa', firma_id: 'f2',
+          descriere: 'Servicii <img src=x onerror=alert(1)>', fisier_factura: 'a" onclick="alert(1).pdf', luni_mentenanta: ['2098-01', '2098-02'] },
+        { nr_factura: 'TST0302', data: '11.03.2098', suma: 1000, status: 'partial', suma_incasata: 300, data_incasare_sursa: 'SmartBill' },
+        { nr_factura: 'TST0303', data: '12.03.2098', suma: 400, status: 'stornata', nr_storno: 'TST0304' },
+        { nr_factura: 'TST0305', data: '13.03.2098', suma: 250, status: 'incasata', data_incasare_sursa: 'manual', data_incasare: '20.03.2098' }
+      ]
+    });
+    egal(r.neincasateUat(u), { total: 6, nr: 3, lei: 2500 }, 'neîncasate: 600 + 1.200 + 700');
+    const h = r.facturiHtmlUat(u, MAI);
+    for (const text of ['Neîncasate: 3 facturi · 2.500 lei', 'TST0201', 'aprilie 2099 · 03.04.2099 · 600 lei', '>încasată<', '>emisă<',
+      '✓ din extrasul de cont · pusă de aplicație · 17.04.2099', 'Facturi extra · 4', '>parțial încasată<',
+      'Încasat 300 lei din 1.000 lei · rest 700 lei · din SmartBill', 'stornată · TST0304', '✓ de mână · 20.03.2098',
+      'mentenanță: ianuarie 2098, februarie 2098', 'data-f="Factura_TST0201.pdf"', 'Daily Business Technology SRL']) {
+      assert(h.includes(text), 'lipsește din fișă: ' + text);
+    }
+    assert(h.includes('&lt;img src=x') && !h.includes('<img'), 'descrierea facturii extra nu trece prin escHtml');
+    assert(h.includes('data-f="a&quot; onclick=&quot;alert(1).pdf"') && !h.includes('data-f="a" onclick'), 'numele fișierului poate ieși din atribut');
+    assert(h.indexOf('TST0202') < h.indexOf('TST0201'), 'luna cea mai nouă nu e prima');
+    assert(h.indexOf('TST0305') < h.indexOf('TST0303') && h.indexOf('TST0303') < h.indexOf('TST0302'), 'facturile extra nu sunt cu cea mai nouă întâi');
+
+    // facturile extra care n-au putut fi citite acum ≠ „nu are facturi extra”
+    const necitit = r.facturiHtmlUat(primarie(2, { _contracte: [], _facturiExtra: null }), MAI);
+    assert(necitit.includes('nu au putut fi citite acum'), 'null trebuie spus, nu ascuns');
+    assert(r.facturiHtmlUat(primarie(3, { _contracte: [] }), MAI) === '', 'fără nimic: rămâne „Nicio factură înregistrată”');
+    assert(!r.facturiHtmlUat(primarie(4, { _contracte: [contract({ istorice: { '2099-05': { nr_factura: 'TST0401', status_factura: 'incasata' } } })] }), MAI)
+      .includes('Facturi extra'), 'server mai vechi, fără facturi extra: secțiunea nu apare');
+    const toate = r.facturiHtmlUat(primarie(5, { _contracte: [contract({ istorice: { '2099-05': { nr_factura: 'TST0501', status_factura: 'achitata' } } })] }), MAI);
+    assert(toate.includes('✓ Toate facturile din evidență sunt încasate') && toate.includes('nu se știe prin ce'), 'fișa fără restanțe');
+
+    // regula primăriei se spune în fișă
+    r.regulaLuniiPune({ toate_de_la: '', uat: { '6': '2099-05', '7': '2099-09' } });
+    assert(r.facturiHtmlUat(primarie(6, { _contracte: [contract({})] }), MAI)
+      .includes('Luna mai 2099 se facturează în iunie 2099 — facturare în luna următoare, pentru luna anterioară.'), 'luna în curs, sub regulă');
+    assert(r.facturiHtmlUat(primarie(7, { _contracte: [contract({})] }), MAI)
+      .includes('Din septembrie 2099: facturare în luna următoare, pentru luna anterioară.'), 'regulă care începe mai târziu');
+
+    const c = corpFunctie('openUat');
+    assert(c.includes('const facturiHtml = facturiHtmlUat(u);'), 'fișa primăriei nu folosește facturiHtmlUat');
+    assert((js.match(/function\s+deschideFisier\s*\(/g) || []).length === 1, 'deschideFisier e definită de două ori: a doua o acoperă pe prima');
+    assert(corpFunctie('deschideFisier').includes('action=drive_index'), 'deschideFisier trebuie să caute fișierul după nume');
+    assert(js.includes("deschideFisierDupaId(window._cautareItems[' + ci + '].id)"), 'căutarea în Drive deschide după id');
+  });
+
+  test('Regula lunii vine odată cu lista de primării', () => {
+    const c = corpFunctie('syncData');
+    assert(c.includes('regulaLuniiPune(data.facturare_luna_urmatoare);'), 'syncData nu ține regula primită');
+    assert(c.indexOf('regulaLuniiPune(data.facturare_luna_urmatoare);') < c.indexOf('renderCurrent();'), 'regula trebuie pusă înainte de desenare');
+  });
+
+  test('Mail: „deschis (probabil)”, niciodată „citit”', () => {
+    const r = reguliFacturi();
+    const ORA = /\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}/;
+    const d = { stare: 'deschis', nr: 3, nr_automat: 1, trimis: '2099-05-20T08:00:00.000Z', prima: '2099-05-20T09:15:00.000Z', ultima: '2099-05-21T07:02:00.000Z' };
+    assert(new RegExp('^👁 deschis \\(probabil\\) pe ' + ORA.source + ' · de 3 ori$').test(r.deschidereText(d)), 'deschis: ' + r.deschidereText(d));
+    assert(new RegExp('^👁 deschis \\(probabil\\) pe ' + ORA.source + '$').test(r.deschidereText(Object.assign({}, d, { nr: 1 }))), 'o singură deschidere');
+    // ora e a telefonului, nu UTC
+    const loc = new Date(d.prima), p = n => String(n).padStart(2, '0');
+    assert(r.oraLocala(d.prima) === `${p(loc.getDate())}.${p(loc.getMonth() + 1)}.${loc.getFullYear()} ${p(loc.getHours())}:${p(loc.getMinutes())}`, 'ora locală');
+    assert(r.oraLocala('') === '' && r.oraLocala('nu e o oră') === '' && r.oraLocala(null) === '', 'oră necitită');
+    assert(r.deschidereText({ stare: 'automat', nr: 0, nr_automat: 2 }) === '👁 doar cerere automată (probabil)', 'automat');
+    assert(r.deschidereText({ stare: 'nedeschis', nr: 0 }) === 'nicio deschidere văzută', 'nedeschis');
+    for (const fara of [null, undefined, 'text', {}, { stare: 'netrimis' }, { stare: '<b>' }]) {
+      assert(r.deschidereText(fara) === '' && r.deschidereHtml(fara) === '', 'fără ora trimiterii nu se arată nimic: ' + JSON.stringify(fara));
+    }
+    for (const stare of ['deschis', 'automat', 'nedeschis']) {
+      const x = Object.assign({}, d, { stare });
+      assert(!/citit/i.test(r.deschidereText(x)), 'semnul nu spune „citit”');
+      assert(r.deschidereLamurire(x).includes('Se știe doar că imaginea a fost cerută, nu de cine.'), 'lămurirea lipsește');
+      assert(r.deschidereHtml(x).includes('<span') && r.deschidereHtml(x, true).includes('nu înseamnă că emailul n-a fost citit'), 'HTML-ul semnului');
+    }
+    assert(r.deschidereLamurire(d).includes('de 3 ori: prima dată pe '), 'de câte ori');
+    // ce vine de la server trece prin escHtml / e socotit număr
+    const rau = r.deschidereHtml({ stare: 'deschis', nr: '<img>', prima: '<script>' }, true);
+    assert(!rau.includes('<img>') && !rau.includes('<script>'), 'text de la server ajuns nefiltrat în pagină');
+    for (const fn of ['renderCorespondenta', 'renderGlobalMail', 'openEmailModal']) {
+      assert(corpFunctie(fn).includes('deschidereHtml(it.deschidere'), fn + ' nu arată semnul');
+    }
   });
 }
 

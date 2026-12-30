@@ -861,10 +861,22 @@
 <script>
 
 // ─── CONFIG ────────────────────────────────────────────────
-const APP_VERSION = 'v12.6';
+const APP_VERSION = 'v12.7';
 const APP_NAME    = 'Mentenanță';
 
 const CHANGELOG = [
+  {
+    version: 'v12.7',
+    data: '30.12.2026',
+    titlu: 'Facturile, la zi cu aplicația de pe calculator',
+    items: [
+      'Facturile încasate apar „încasate” (până acum apăreau „emise”), cu prin ce au fost încasate — extras de cont, SmartBill sau de mână — și data',
+      'Fișa primăriei → Facturi arată și facturile extra și cât a rămas de încasat',
+      'Facturarea în luna următoare: primăriile care se facturează luna viitoare nu mai apar ca „neemise”',
+      '„Total mentenanță” iese ca pe calculator: doar primăriile active, fiecare lună pe un singur contract',
+      'La Mail, lângă emailurile trimise din aplicație: „deschis (probabil) pe …”'
+    ]
+  },
   {
     version: 'v12.6',
     data: '08.12.2026',
@@ -2153,6 +2165,9 @@ async function syncData() {
     if (data.error) throw new Error(data.error);
 
     uats = data.uats;
+    // Facturarea în luna următoare vine odată cu lista; dacă serverul nu a putut-o
+    // citi acum (null), rămâne cea știută de telefon
+    regulaLuniiPune(data.facturare_luna_urmatoare);
     // Salvează offline
     localStorage.setItem('uats_cache', JSON.stringify(uats));
     localStorage.setItem('uats_ts', new Date().toISOString());
@@ -2258,6 +2273,627 @@ async function apiPost(action, payload) {
 function escHtml(s) {
   return String(s === undefined || s === null ? '' : s)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+// ─── FACTURI ȘI MENTENANȚĂ: ACELEAȘI REGULI CA PE CALCULATOR ───────────────
+// (v12.7) Tot ce e de aici până la „FILTERING” e OGLINDA regulilor din aplicația
+// de pe calculator: starea unei facturi și cât a rămas din ea (stareFactura,
+// sumeFactura), prin ce a fost încasată (prinCeIncasata), luna unei facturi
+// (cheia din istoric, nu data ei), numărătoarea lunii din Dashboard, facturarea
+// în luna următoare, „Total mentenanță” (o lună se numără pe un singur contract
+// al firmei) și „deschis (probabil)” de lângă emailuri. Cine schimbă o regulă
+// acolo o schimbă și aici, altfel telefonul și calculatorul arată cifre diferite.
+const LUNI_RO = ['ianuarie', 'februarie', 'martie', 'aprilie', 'mai', 'iunie', 'iulie', 'august',
+                 'septembrie', 'octombrie', 'noiembrie', 'decembrie'];
+const STARI_FACTURA = {
+  platita: { text: 'încasată',         fg: 'var(--activ)',   bg: 'var(--activ-bg)' },
+  partial: { text: 'parțial încasată', fg: 'var(--inactiv)', bg: 'var(--inactiv-bg)' },
+  anulata: { text: 'stornată',         fg: 'var(--eroare)',  bg: 'var(--eroare-bg)' },
+  emisa:   { text: 'emisă',            fg: 'var(--accent2)', bg: 'var(--surface3)' }
+};
+const DESCHIDERE_CULORI = { deschis: ['#d1fae5', '#065f46'], automat: ['#fef3c7', '#92400e'], nedeschis: ['#f3f4f6', '#6b7280'] };
+// Facturarea în luna următoare, cum a venit ultima dată de la server
+// (null = încă neluată din ce ține minte telefonul)
+var regulaLunii = null;
+
+function eObiect(x) { return !!x && typeof x === 'object' && !Array.isArray(x); }
+function textCurat(x) { return (x === undefined || x === null) ? '' : String(x).trim(); }
+function idUat(u) {
+  if (!u) return '';
+  return textCurat(u.ID !== undefined && u.ID !== null && u.ID !== '' ? u.ID : u.id);
+}
+function uatActiv(u) { return textCurat(getField(u, 'BeneficiarActiv')).toUpperCase() !== 'NU'; }
+function numeFirma(fid) {
+  if (fid === 'f1' || fid === 'DLY') return 'Daily Business S.R.L.';
+  if (fid === 'f2' || fid === 'DLYT') return 'Daily Business Technology SRL';
+  return textCurat(fid) || 'fără firmă';
+}
+
+// Suma dintr-un câmp text („700”, „700,5”); null dacă nu e număr
+function numLei(x) {
+  const s = textCurat(x).replace(',', '.');
+  if (!s) return null;
+  const v = parseFloat(s);
+  return isNaN(v) ? null : v;
+}
+// „1.234,5 lei” — scris aici, nu cu toLocaleString, ca să iasă la fel peste tot
+function fmtLei(n) {
+  const v = Math.round((Number(n) || 0) * 100) / 100;
+  const p = Math.abs(v).toFixed(2).split('.');
+  const intreg = p[0].replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return (v < 0 ? '-' : '') + intreg + (p[1] === '00' ? '' : ',' + p[1].replace(/0$/, '')) + ' lei';
+}
+function cateFacturi(n) {
+  const r = n % 100;
+  return n + (n === 1 ? ' factură' : ((n >= 20 && (r === 0 || r >= 20)) ? ' de facturi' : ' facturi'));
+}
+
+// Starea unei facturi: plătită („incasata” / „achitata” / „platita”), încasată în
+// parte, stornată; orice altceva cu număr de factură = emisă
+function stareFactura(st) {
+  const s = textCurat(st).toLowerCase();
+  if (s === 'incasata' || s === 'achitata' || s === 'platita') return 'platita';
+  if (s.indexOf('partial') === 0 || s.indexOf('parțial') === 0) return 'partial';
+  if (s === 'stornata' || s === 'anulata') return 'anulata';
+  return 'emisa';
+}
+// Cât s-a încasat și cât a rămas dintr-o factură
+function sumeFactura(status, valoare, sumaIncasata) {
+  const stare = stareFactura(status);
+  const v = numLei(valoare) || 0;
+  if (stare === 'anulata') return { stare: stare, valoare: v, incasat: 0, rest: 0 };
+  if (stare === 'platita') return { stare: stare, valoare: v, incasat: v, rest: 0 };
+  let inc = numLei(sumaIncasata);
+  if (inc === null && stare === 'partial') {
+    const m = /\x28\s*([\d.,]+)/.exec(String(status || ''));   // „partial achitata (300 Lei)”
+    inc = m ? numLei(m[1]) : null;
+  }
+  inc = inc || 0;
+  if (v > 0) inc = Math.min(inc, v);
+  return { stare: stare, valoare: v, incasat: inc, rest: Math.max(0, v - inc) };
+}
+// Prin ce a ajuns factura „încasată”: extras de cont, SmartBill sau de mână.
+// La cele încasate înainte de 18.12.2026 se spune doar ce reiese din ce a rămas pe ele.
+function prinCeIncasata(f) {
+  const s = textCurat(f.data_incasare_sursa), sl = s.toLowerCase();
+  const extras = f.fisier_extras_factura !== undefined ? f.fisier_extras_factura : f.fisier_extras;
+  const verificata = !!(f.sb_verificat || f.sb_data_verificare || f.sb_gasit);
+  const dupaSuma = /după sumă|dupa suma|dedus/.test(sl);
+  if (sl.indexOf('extras desc') === 0)
+    return (dupaSuma ? 'din extrasul de cont, după sumă' : 'din extrasul de cont') + ' · pusă de aplicație';
+  if (sl === 'extras importat' || (!s && extras)) return 'din extrasul de cont · importat de tine';
+  if (sl.indexOf('opme extras') === 0 || sl === 'jurnal extrase')
+    return dupaSuma ? 'confirmată de extrasul de cont, după sumă' : 'confirmată de extrasul de cont';
+  if (sl === 'opme') return (verificata ? 'din SmartBill' : 'nu se știe prin ce') + ' · data din OPME';
+  if (sl.indexOf('raport smartbill') === 0) return 'din SmartBill (raport)';
+  if (sl === 'smartbill') return 'din SmartBill';
+  if (sl === 'manual') return 'de mână';
+  if (s) return s;
+  if (f.observatie_plata) return 'de mână';
+  if (f.data_incasare && !verificata) return 'de mână (probabil)';
+  if (!f.data_incasare && verificata) return 'din SmartBill (probabil)';
+  if (f.data_incasare && verificata) return 'de mână sau din SmartBill';
+  return 'nu se știe prin ce';
+}
+
+// ── Zile și luni ──
+// Data dintr-un text („31.12.2026”, „31.12.2026 23:10”, „2026-12-31”); null dacă nu e o zi
+function ziDinText(t) {
+  const s = textCurat(t);
+  let an, ln, zi;
+  let m = /^(\d{1,2})[.\/](\d{1,2})[.\/](\d{4})(?!\d)/.exec(s);
+  if (m) { zi = +m[1]; ln = +m[2]; an = +m[3]; }
+  else {
+    m = /^(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)/.exec(s);
+    if (!m) return null;
+    an = +m[1]; ln = +m[2]; zi = +m[3];
+  }
+  const d = new Date(an, ln - 1, zi);
+  return (d.getFullYear() === an && d.getMonth() === ln - 1 && d.getDate() === zi) ? d : null;
+}
+function textZi(d) {
+  return d ? String(d.getDate()).padStart(2, '0') + '.' + String(d.getMonth() + 1).padStart(2, '0') + '.' + d.getFullYear() : '';
+}
+function ziMutata(d, cu) { return new Date(d.getFullYear(), d.getMonth(), d.getDate() + cu); }
+// „AAAA-LL” curat, sau '' dacă nu e o lună
+function lunaBuna(luna) {
+  const m = /^\s*(\d{4})-(\d{2})\s*$/.exec(luna === undefined || luna === null ? '' : String(luna));
+  if (!m) return '';
+  const ln = parseInt(m[2], 10);
+  return (ln >= 1 && ln <= 12) ? m[1] + '-' + m[2] : '';
+}
+function lunaMutata(luna, cu) {
+  luna = lunaBuna(luna);
+  if (!luna) return '';
+  const d = new Date(parseInt(luna.slice(0, 4), 10), parseInt(luna.slice(5, 7), 10) - 1 + cu, 1);
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+}
+function lunaZilei(azi) {
+  const d = azi || new Date();
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+}
+// „2026-12” → „decembrie 2026”
+function lunaInCuvinte(luna) {
+  luna = lunaBuna(luna);
+  return luna ? LUNI_RO[parseInt(luna.slice(5, 7), 10) - 1] + ' ' + luna.slice(0, 4) : '';
+}
+// [prima zi, ultima zi] ale lunii; null dacă textul nu e o lună
+function limiteLuna(luna) {
+  luna = lunaBuna(luna);
+  if (!luna) return null;
+  const an = parseInt(luna.slice(0, 4), 10), ln = parseInt(luna.slice(5, 7), 10);
+  return [new Date(an, ln - 1, 1), new Date(an, ln, 0)];
+}
+
+// ── Facturarea în luna următoare, pentru luna anterioară ──
+// Setarea e PRIMA lună facturată așa: una pentru toate primăriile și câte una pe
+// primărie; pentru o primărie contează cea mai devreme dintre ele.
+function regulaLuniiCurata(cfg) {
+  cfg = eObiect(cfg) ? cfg : {};
+  const uat = {};
+  if (eObiect(cfg.uat)) Object.keys(cfg.uat).forEach(function(id) {
+    const luna = lunaBuna(cfg.uat[id]);
+    if (textCurat(id) && luna) uat[textCurat(id)] = luna;
+  });
+  return { toate_de_la: lunaBuna(cfg.toate_de_la), uat: uat };
+}
+// Regula venită de la server se ține minte pe telefon; un răspuns fără ea (server
+// mai vechi, fișier care n-a putut fi citit) NU o șterge pe cea știută
+function regulaLuniiPune(cfg) {
+  if (!eObiect(cfg)) return false;
+  regulaLunii = regulaLuniiCurata(cfg);
+  try { localStorage.setItem('regula_lunii_cache', JSON.stringify(regulaLunii)); } catch (e) {}
+  return true;
+}
+function regulaLuniiAcum() {
+  if (!regulaLunii) {
+    let tinuta = null;
+    try { tinuta = JSON.parse(localStorage.getItem('regula_lunii_cache') || 'null'); } catch (e) {}
+    regulaLunii = regulaLuniiCurata(tinuta);
+  }
+  return regulaLunii;
+}
+function primaLunaRegula(uatId) {
+  const r = regulaLuniiAcum();
+  const luni = [r.toate_de_la, r.uat[textCurat(uatId)]].filter(Boolean).sort();
+  return luni.length ? luni[0] : '';
+}
+// Cum stă luna față de regulă, azi: decalata = se facturează în luna următoare;
+// prea_devreme = ... și încă nu s-a încheiat; se_emite_in = luna în care i se taie factura
+function stareLunaRegula(luna, azi, prima) {
+  luna = lunaBuna(luna); prima = lunaBuna(prima);
+  const rez = { decalata: false, prea_devreme: false, la_termen: false, se_emite_in: luna };
+  if (!luna || !prima || luna < prima) return rez;
+  const acum = lunaZilei(azi), urmatoarea = lunaMutata(luna, 1);
+  return { decalata: true, prea_devreme: acum <= luna, la_termen: acum === urmatoarea, se_emite_in: urmatoarea };
+}
+
+// ── Factura unei luni ──
+function areIstorice(c) { return !!c && eObiect(c.istorice) && Object.keys(c.istorice).length > 0; }
+// Luna din istoric pe care e deja trecut un număr de factură ('' dacă nu e nicăieri)
+function lunaFacturiiInIstorice(c, nr) {
+  nr = textCurat(nr);
+  if (!nr || !c || !eObiect(c.istorice)) return '';
+  const luni = Object.keys(c.istorice);
+  for (let i = 0; i < luni.length; i++) {
+    const e = c.istorice[luni[i]];
+    if (eObiect(e) && textCurat(e.nr_factura) === nr) return luni[i];
+  }
+  return '';
+}
+// Factura unei luni de pe un contract: cea din istoric[luna]. Câmpurile vechi din
+// rădăcina contractului se iau doar dacă numărul nu e deja pe o lună din istoric
+// și data facturii e chiar din luna cerută. Luna unei facturi e cheia din istoric,
+// NU luna din data ei.
+function facturaLunii(c, luna) {
+  const ist = (c && eObiect(c.istorice)) ? c.istorice : {};
+  if (luna && Object.prototype.hasOwnProperty.call(ist, luna)) return eObiect(ist[luna]) ? ist[luna] : {};
+  const nr = c && c.nr_factura, data = c && c.data_factura;
+  if (nr && data && !(luna && lunaFacturiiInIstorice(c, nr))) {
+    const p = String(data).split('.');
+    if (p.length === 3 && (!luna || p[2] + '-' + p[1] === luna)) {
+      return { nr_factura: nr, data_factura: data, status_factura: c.status_factura || '', fisier_factura: c.fisier_factura || '' };
+    }
+  }
+  return {};
+}
+// Toate facturile unui contract, pe luni
+function facturileContractului(c) {
+  const rez = {};
+  const ist = (c && eObiect(c.istorice)) ? c.istorice : {};
+  Object.keys(ist).forEach(function(luna) { if (eObiect(ist[luna])) rez[luna] = ist[luna]; });
+  const p = textCurat(c && c.data_factura).split('.');
+  if (p.length === 3) {
+    const luna = lunaBuna(p[2] + '-' + p[1]);
+    if (luna && !Object.prototype.hasOwnProperty.call(ist, luna)) {
+      const f = facturaLunii(c, luna);
+      if (textCurat(f.nr_factura)) rez[luna] = f;
+    }
+  }
+  return rez;
+}
+// Contractele în vigoare + copiile din arhivă care au facturi (marcate _arhivat)
+function contractePentruNumarare(u) {
+  const lista = ((u && u._contracte) || []).filter(eObiect);
+  ((u && (u._contracteArhiva || u._contracte_arhiva)) || []).forEach(function(c) {
+    if (eObiect(c) && (c.nr_factura || areIstorice(c))) lista.push(Object.assign({}, c, { _arhivat: true }));
+  });
+  return lista;
+}
+// Contractul e activ în lună: nu s-a încheiat înaintea primei zile și a început
+// cel târziu în ultima zi
+function contractActivInLuna(dataIncetare, luna, dataIncepere) {
+  const lim = limiteLuna(luna);
+  if (!lim) return true;
+  const sfarsit = ziDinText(dataIncetare);
+  if (sfarsit && sfarsit < lim[0]) return false;
+  const inceput = ziDinText(dataIncepere);
+  if (inceput && inceput > lim[1]) return false;
+  return true;
+}
+
+// ── Numărătoarea lunii (Dashboard) ──
+// emise = fiecare factură a lunii o singură dată, pe orice copie a contractului ar
+// sta; fără factură se numără doar contractele în vigoare ale primăriilor active,
+// începute până la sfârșitul lunii, la care firma nu are factura lunii pe nicio
+// copie. `preaDevreme(id)` = primăria se facturează în luna următoare și luna nu
+// s-a încheiat: acelea nu sunt „de emis”, se numără separat.
+function numaraFacturiLuna(lista, luna, azi, preaDevreme) {
+  azi = azi || new Date();
+  const facturi = {}, perechi = {};
+  (lista || []).forEach(function(u) {
+    const uid = idUat(u);
+    contractePentruNumarare(u).forEach(function(c) {
+      const f = facturaLunii(c, luna);
+      const nr = textCurat(f.nr_factura);
+      if (!nr) return;
+      const firma = textCurat(c.firma_id);
+      const cheie = uid + '|' + firma + '|' + nr.toUpperCase();
+      const sume = sumeFactura(f.status_factura, numLei(f.valoare) !== null ? f.valoare : c.valoare_lunara, f.suma_incasata);
+      // aceeași factură pe două copii: rămâne copia cea mai la zi (restul mai mic)
+      if (!facturi[cheie] || sume.rest < facturi[cheie].rest) facturi[cheie] = sume;
+      perechi[uid + '|' + firma] = true;
+    });
+  });
+  const rez = { emise: 0, incasate: 0, neincasate: 0, stornate: 0, deEmis: [], expirate: [], lunaUrmatoare: [] };
+  Object.keys(facturi).forEach(function(k) {
+    rez.emise++;
+    if (facturi[k].stare === 'platita') rez.incasate++;
+    else if (facturi[k].stare === 'anulata') rez.stornate++;
+    else rez.neincasate++;
+  });
+  (lista || []).forEach(function(u) {
+    const uid = idUat(u);
+    if (!uatActiv(u)) return;
+    const nume = textCurat(getField(u, 'Localitate')) || uid;
+    contractePentruNumarare(u).forEach(function(c) {
+      if (textCurat(facturaLunii(c, luna).nr_factura)) return;
+      if (c._arhivat || perechi[uid + '|' + textCurat(c.firma_id)]) return;
+      if (!contractActivInLuna('', luna, c.data_incepere)) return;   // neînceput până la sfârșitul lunii
+      if (preaDevreme && preaDevreme(uid)) { rez.lunaUrmatoare.push(nume); return; }
+      const sfarsit = ziDinText(c.data_incetare);
+      if (sfarsit && sfarsit < azi) rez.expirate.push(nume); else rez.deEmis.push(nume);
+    });
+  });
+  return rez;
+}
+
+// ── Total mentenanță: luna pe contractul ei ──
+// Contractul următor (trecut din timp pe cel în vigoare) văzut ca un contract de
+// sine stătător, care începe în ziua preluării
+function contractVirtual(c) {
+  const u = c && c.urmator;
+  if (!eObiect(u) || !textCurat(u.contract_nr)) return null;
+  const vechi = ziDinText(c.data_incetare), nou = ziDinText(u.data_incepere);
+  let preia = nou;
+  if (vechi) { preia = ziMutata(vechi, 1); if (nou && nou > preia) preia = nou; }
+  return { firma_id: c.firma_id || '', contract_nr: textCurat(u.contract_nr), data_contract: textCurat(u.data_contract),
+           data_incepere: textZi(preia), data_incetare: textCurat(u.data_incetare),
+           valoare_lunara: textCurat(u.valoare_lunara), istorice: {}, _urmator: true };
+}
+function nrContractCurat(nr) { return textCurat(nr).replace(/\s+/g, ' ').toLowerCase(); }
+// Contractele unei firme la o primărie, în ordinea în care s-au urmat, cu perioada
+// fiecăruia: de la începutul lui până la încetare, dar nu peste începutul următorului
+function lantContracte(activ, arhivate) {
+  const nrActiv = eObiect(activ) ? nrContractCurat(activ.contract_nr) : '';
+  const MIN = -8640000000000000;
+  const t = function(d) { return d ? d.getTime() : MIN; };
+  const vechi = (arhivate || []).filter(function(a) {
+    return eObiect(a) && !(nrActiv && nrContractCurat(a.contract_nr) === nrActiv);
+  }).map(function(a, i) { return { a: a, i: i }; });
+  vechi.sort(function(x, y) {
+    const d1 = t(ziDinText(x.a.data_incetare)), d2 = t(ziDinText(y.a.data_incetare));
+    if (d1 !== d2) return d1 < d2 ? -1 : 1;
+    const a1 = t(ziDinText(x.a.arhivat_la)), a2 = t(ziDinText(y.a.arhivat_la));
+    if (a1 !== a2) return a1 < a2 ? -1 : 1;
+    return x.i - y.i;
+  });
+  const sir = vechi.map(function(x) { return { contract: x.a, arhivat: true }; });
+  if (eObiect(activ)) sir.push({ contract: activ, arhivat: false });
+  sir.forEach(function(p, i) {
+    let inceput = ziDinText(p.contract.data_incepere);
+    p.inceput_stiut = !!inceput;
+    if (!inceput && i > 0) {
+      const ant = sir[i - 1].contract;
+      const capete = [ziDinText(ant.data_incetare), ziDinText(ant.arhivat_la)].filter(Boolean);
+      if (capete.length) inceput = ziMutata(capete.reduce(function(a, b) { return a < b ? a : b; }), 1);
+    }
+    p.inceput = inceput || null;
+    p.gol = false;
+  });
+  sir.forEach(function(p, i) {
+    let sfarsit = ziDinText(p.contract.data_incetare);
+    if (i + 1 < sir.length) {
+      const urm = sir[i + 1].inceput;
+      if (!urm) p.gol = true;   // nu se știe când a început următorul: luna rămâne pe cel mai nou
+      else {
+        const limita = ziMutata(urm, -1);
+        sfarsit = (!sfarsit || limita < sfarsit) ? limita : sfarsit;
+      }
+    }
+    p.sfarsit = sfarsit || null;
+  });
+  return sir;
+}
+function zileInLuna(p, prima, ultima) {
+  if (p.gol) return 0;
+  const deLa = (p.inceput && p.inceput > prima) ? p.inceput : prima;
+  const panaLa = (p.sfarsit && p.sfarsit < ultima) ? p.sfarsit : ultima;
+  return panaLa >= deLa ? Math.round((panaLa - deLa) / 86400000) + 1 : 0;
+}
+// Contractul care acoperă cele mai multe zile din lună (la egalitate, cel mai nou)
+function stapanLuna(activ, arhivate, luna) {
+  const lim = limiteLuna(luna);
+  if (!lim) return null;
+  let ales = null;
+  lantContracte(activ, arhivate).forEach(function(p) {
+    const z = zileInLuna(p, lim[0], lim[1]);
+    if (z > 0 && (!ales || z >= ales.zile)) ales = Object.assign({}, p, { zile: z });
+  });
+  return ales;
+}
+// Pe ce contracte se numără luna, dintre contractele ACELEIAȘI firme: cel cu
+// factura lunii (nestornată), altfel unul singur — cel cu cele mai multe zile în lună
+function detinatoriLuna(candidati, luna) {
+  const facturate = [], vazute = {};
+  candidati.filter(function(c) { return c.activ; }).concat(candidati.filter(function(c) { return !c.activ; })).forEach(function(c) {
+    if (c.nr && !c.anulata && !vazute[c.nr]) { vazute[c.nr] = true; facturate.push(c.i); }
+  });
+  if (facturate.length) return facturate;
+  const active = candidati.filter(function(c) { return c.activ; });
+  if (active.length <= 1) return active.map(function(c) { return c.i; });
+  const MAX = 8640000000000000;
+  const capat = function(c) { const d = ziDinText(c.contract.data_incetare); return d ? d.getTime() : MAX; };
+  let nou = active[0];
+  active.forEach(function(c) { if (capat(c) > capat(nou)) nou = c; });
+  const s = stapanLuna(nou.contract, active.filter(function(c) { return c !== nou; }).map(function(c) { return c.contract; }), luna);
+  for (let i = 0; i < active.length; i++) if (s && active[i].contract === s.contract) return [active[i].i];
+  return [nou.i];
+}
+// Totalul lunii, ca „Total mentenanță” de pe calculator: doar primăriile active,
+// contractele active în lună (în vigoare, următoare, din arhivă), o lună pe un
+// singur contract al firmei; valoarea lipsă se ia de pe contractul din arhivă
+function totalMentenantaLuna(lista, luna) {
+  const rez = { total: 0, peFirma: {}, randuri: [] };
+  (lista || []).forEach(function(u) {
+    if (!uatActiv(u) || !textCurat(getField(u, 'Localitate'))) return;
+    const active = (u._contracte || []).filter(eObiect);
+    const arhiva = (u._contracteArhiva || u._contracte_arhiva || []).filter(eObiect);
+    const contracte = active
+      .concat(active.map(contractVirtual).filter(Boolean))
+      .concat(arhiva.filter(function(c) { return c.nr_factura || areIstorice(c); })
+                    .map(function(c) { return Object.assign({}, c, { _arhivat: true }); }));
+    const valoriArhiva = {};
+    arhiva.forEach(function(c) {
+      const fid = textCurat(c.firma_id), v = textCurat(c.valoare_lunara);
+      if (fid && v && valoriArhiva[fid] === undefined) valoriArhiva[fid] = v;
+    });
+    const peFirme = {};
+    contracte.forEach(function(c, i) {
+      const f = facturaLunii(c, luna);
+      const fid = textCurat(c.firma_id);
+      (peFirme[fid] = peFirme[fid] || []).push({
+        i: i, contract: c, activ: contractActivInLuna(c.data_incetare, luna, c.data_incepere),
+        nr: textCurat(f.nr_factura), anulata: stareFactura(f.status_factura) === 'anulata' });
+    });
+    Object.keys(peFirme).forEach(function(fid) {
+      detinatoriLuna(peFirme[fid], luna).forEach(function(i) {
+        const c = contracte[i];
+        const val = numLei(textCurat(c.valoare_lunara) || valoriArhiva[fid] || '') || 0;
+        if (val <= 0 || !contractActivInLuna(c.data_incetare, luna, c.data_incepere)) return;
+        rez.total += val;
+        rez.peFirma[fid] = (rez.peFirma[fid] || 0) + val;
+        rez.randuri.push({ id: idUat(u), loc: textCurat(getField(u, 'Localitate')),
+                           jud: textCurat(getField(u, 'CodJudet') || getField(u, 'Judet')), firma: fid, val: val });
+      });
+    });
+  });
+  return rez;
+}
+
+// ── Fișa primăriei → Facturi ──
+// Facturile neîncasate ale primăriei (pe contracte, în arhivă, facturi extra), o
+// dată pe număr; la dubluri rămâne copia cu restul mai mic
+function neincasateUat(u) {
+  const peNumar = {};
+  const tine = function(nr, sume) {
+    const k = nr.toUpperCase();
+    if (!peNumar[k] || sume.rest < peNumar[k].rest) peNumar[k] = sume;
+  };
+  ((u && u._contracte) || []).concat((u && (u._contracteArhiva || u._contracte_arhiva)) || []).filter(eObiect).forEach(function(c) {
+    const facturi = facturileContractului(c);
+    Object.keys(facturi).forEach(function(luna) {
+      const f = facturi[luna], nr = textCurat(f.nr_factura);
+      if (nr) tine(nr, sumeFactura(f.status_factura, numLei(f.valoare) !== null ? f.valoare : c.valoare_lunara, f.suma_incasata));
+    });
+  });
+  (Array.isArray(u && u._facturiExtra) ? u._facturiExtra : []).filter(eObiect).forEach(function(e) {
+    const nr = textCurat(e.nr_factura);
+    if (nr) tine(nr, sumeFactura(e.status, e.suma, e.suma_incasata));
+  });
+  const rez = { total: 0, nr: 0, lei: 0 };
+  Object.keys(peNumar).forEach(function(k) {
+    rez.total++;
+    if (peNumar[k].stare === 'emisa' || peNumar[k].stare === 'partial') { rez.nr++; rez.lei += peNumar[k].rest; }
+  });
+  rez.lei = Math.round(rez.lei * 100) / 100;
+  return rez;
+}
+function butonFisier(nume, eticheta, principal) {
+  if (!textCurat(nume)) return '';
+  return '<button data-f="' + escHtml(nume) + '" onclick="deschideFisier(this.dataset.f)" style="flex:1;padding:6px;background:' +
+    (principal ? 'var(--accent)' : 'var(--surface3)') + ';border:none;border-radius:8px;color:' + (principal ? 'white' : 'var(--text2)') +
+    ';font-size:11px;font-weight:600;cursor:pointer">' + eticheta + '</button>';
+}
+function pastilaStare(sume, nrStorno) {
+  const s = STARI_FACTURA[sume.stare];
+  return '<span class="factura-status" style="background:' + s.bg + ';color:' + s.fg + ';white-space:nowrap;flex-shrink:0">' + s.text +
+    (sume.stare === 'anulata' && textCurat(nrStorno) ? ' · ' + escHtml(nrStorno) : '') + '</span>';
+}
+// Sub factura încasată: prin ce a fost încasată și când
+function randPlata(f, sume) {
+  if (sume.stare !== 'platita' && sume.stare !== 'partial') return '';
+  const cand = textCurat(f.data_incasare);
+  const cat = sume.stare === 'partial'
+    ? 'Încasat ' + fmtLei(sume.incasat) + (sume.valoare > 0 ? ' din ' + fmtLei(sume.valoare) + ' · rest ' + fmtLei(sume.rest) : '') + ' · '
+    : '✓ ';
+  return '<div style="font-size:10px;color:var(--' + (sume.stare === 'partial' ? 'inactiv' : 'activ') + ')">' + cat +
+    escHtml(prinCeIncasata(f)) + (cand ? ' · ' + escHtml(cand) : '') + '</div>';
+}
+function facturiHtmlUat(u, azi) {
+  azi = azi || new Date();
+  const titlu = function(text) {
+    return '<div style="font-size:10px;color:var(--text3);text-transform:uppercase;letter-spacing:0.8px;padding:8px 0 4px">' + text + '</div>';
+  };
+  const active = (u._contracte || []).filter(eObiect);
+  const arhivate = (u._contracteArhiva || u._contracte_arhiva || []).filter(eObiect)
+    .map(function(c) { return Object.assign({}, c, { _arhivat: true }); });
+
+  // facturile lunare, pe contracte (și pe cele arhivate: rămân vizibile după expirare)
+  let lunare = '';
+  active.concat(arhivate).forEach(function(c) {
+    const facturi = facturileContractului(c);
+    const luni = Object.keys(facturi).sort().reverse();
+    if (!luni.length) return;
+    lunare += titlu(escHtml(numeFirma(c.firma_id)) + (c._arhivat ? ' · ' + escHtml(textCurat(c.contract_nr)) + ' (arhivat)' : ''));
+    luni.forEach(function(luna) {
+      const f = facturi[luna];
+      const nr = textCurat(f.nr_factura);
+      const valoare = numLei(f.valoare);
+      const sume = sumeFactura(f.status_factura, valoare !== null ? f.valoare : c.valoare_lunara, f.suma_incasata);
+      const butoane = butonFisier(f.fisier_factura, '📄 Factură', true) + butonFisier(f.fisier_extras, '🏦 Extras', false);
+      lunare += '<div class="factura-row" style="flex-direction:column;align-items:flex-start;gap:4px;padding:10px 0">' +
+        '<div style="display:flex;justify-content:space-between;width:100%;align-items:center;gap:8px">' +
+          '<div><div class="factura-nr">' + (nr ? escHtml(nr) : '—') + '</div>' +
+          '<div class="factura-data">' + escHtml(lunaInCuvinte(luna) || luna) +
+            (textCurat(f.data_factura) ? ' · ' + escHtml(f.data_factura) : '') +
+            (valoare !== null && valoare > 0 ? ' · ' + fmtLei(valoare) : '') + '</div></div>' +
+          (nr ? pastilaStare(sume, f.nr_storno)
+              : '<span class="factura-status" style="background:var(--surface3);color:var(--text3)">neemisă</span>') +
+        '</div>' +
+        (nr ? randPlata(f, sume) : '') +
+        (textCurat(f.sb_status) ? '<div style="font-size:10px;color:var(--text3)">SmartBill: ' + escHtml(f.sb_status) +
+          (textCurat(f.sb_data_verificare) ? ' · ' + escHtml(f.sb_data_verificare) : '') + '</div>' : '') +
+        (butoane ? '<div style="display:flex;gap:6px;margin-top:6px;width:100%">' + butoane + '</div>' : '') +
+      '</div>';
+    });
+  });
+
+  // facturile extra (alte servicii, facturi mai vechi decât evidența lunară)
+  let extra = '';
+  const fe = u._facturiExtra;
+  if (fe === null) {
+    extra = '<div style="font-size:11px;color:var(--inactiv);padding:10px 0">Facturile extra nu au putut fi citite acum — apar la următoarea actualizare.</div>';
+  } else if (Array.isArray(fe) && fe.filter(eObiect).length) {
+    const t = function(e) { const d = ziDinText(e.data); return d ? d.getTime() : 0; };
+    const lista = fe.filter(eObiect).slice().sort(function(a, b) { return t(b) - t(a); });
+    extra = titlu('Facturi extra · ' + lista.length);
+    lista.forEach(function(e) {
+      const nr = textCurat(e.nr_factura);
+      const suma = numLei(e.suma);
+      const sume = sumeFactura(e.status, e.suma, e.suma_incasata);
+      const luni = (Array.isArray(e.luni_mentenanta) ? e.luni_mentenanta : []).map(lunaInCuvinte).filter(Boolean);
+      const butoane = butonFisier(e.fisier_factura, '📄 Factură', true) + butonFisier(e.fisier_extras, '🏦 Extras', false);
+      extra += '<div class="factura-row" style="flex-direction:column;align-items:flex-start;gap:4px;padding:10px 0">' +
+        '<div style="display:flex;justify-content:space-between;width:100%;align-items:center;gap:8px">' +
+          '<div><div class="factura-nr">' + (nr ? escHtml(nr) : '—') + '</div>' +
+          '<div class="factura-data">' + [escHtml(textCurat(e.data)), textCurat(e.firma_id) ? escHtml(numeFirma(e.firma_id)) : '',
+            suma !== null ? fmtLei(suma) : ''].filter(Boolean).join(' · ') + '</div></div>' +
+          pastilaStare(sume, e.nr_storno) +
+        '</div>' +
+        (textCurat(e.descriere) ? '<div style="font-size:11px;color:var(--text2);line-height:1.4">' + escHtml(e.descriere) + '</div>' : '') +
+        (luni.length ? '<div style="font-size:10px;color:var(--text3)">mentenanță: ' + escHtml(luni.join(', ')) + '</div>' : '') +
+        randPlata(e, sume) +
+        (butoane ? '<div style="display:flex;gap:6px;margin-top:6px;width:100%">' + butoane + '</div>' : '') +
+      '</div>';
+    });
+  }
+
+  // sus: ce a rămas de încasat și regula de facturare a primăriei
+  const n = neincasateUat(u);
+  const prima = primaLunaRegula(idUat(u));
+  let sus = '';
+  if (n.total) {
+    sus += '<div style="font-size:12px;font-weight:600;color:' + (n.nr ? 'var(--eroare)' : 'var(--activ)') + '">' +
+      (n.nr ? 'Neîncasate: ' + cateFacturi(n.nr) + ' · ' + fmtLei(n.lei) : '✓ Toate facturile din evidență sunt încasate') + '</div>';
+  }
+  if (prima) {
+    const acum = lunaZilei(azi), st = stareLunaRegula(acum, azi, prima);
+    sus += '<div style="font-size:11px;color:var(--text3);line-height:1.4' + (sus ? ';margin-top:4px' : '') + '">' +
+      (st.prea_devreme
+        ? 'Luna ' + lunaInCuvinte(acum) + ' se facturează în ' + lunaInCuvinte(st.se_emite_in) + ' — facturare în luna următoare, pentru luna anterioară.'
+        : 'Din ' + lunaInCuvinte(prima) + ': facturare în luna următoare, pentru luna anterioară.') + '</div>';
+  }
+  if (!lunare && !extra && !sus) return '';
+  return (sus ? '<div style="background:var(--surface2);border-radius:10px;padding:10px 12px;margin-bottom:6px">' + sus + '</div>' : '') +
+    (lunare || extra ? lunare + extra : '<div style="color:var(--text3);font-size:13px;padding:12px 0">Nicio factură înregistrată</div>');
+}
+
+// ── „deschis (probabil)” lângă emailurile trimise din aplicație ──
+// Serverul trimite orele în UTC; aici se arată ora telefonului
+function oraLocala(iso) {
+  if (!textCurat(iso)) return '';
+  const d = new Date(textCurat(iso));
+  if (isNaN(d.getTime())) return '';
+  const p = function(n) { return String(n).padStart(2, '0'); };
+  return p(d.getDate()) + '.' + p(d.getMonth() + 1) + '.' + d.getFullYear() + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+// Se știe doar că imaginea din email a fost cerută — nu de cine. De aceea
+// „(probabil)”, iar „nicio deschidere văzută” nu înseamnă că emailul n-a fost citit.
+function deschidereText(d) {
+  if (!eObiect(d)) return '';
+  const nr = parseInt(d.nr, 10) || 0;
+  if (d.stare === 'deschis') {
+    const prima = oraLocala(d.prima);
+    return '👁 deschis (probabil)' + (prima ? ' pe ' + prima : '') + (nr > 1 ? ' · de ' + nr + ' ori' : '');
+  }
+  if (d.stare === 'automat') return '👁 doar cerere automată (probabil)';
+  if (d.stare === 'nedeschis') return 'nicio deschidere văzută';
+  return '';
+}
+function deschidereLamurire(d) {
+  if (!deschidereText(d)) return '';
+  const nr = parseInt(d.nr, 10) || 0;
+  const trimis = oraLocala(d.trimis), prima = oraLocala(d.prima), ultima = oraLocala(d.ultima);
+  let text = trimis ? 'Email trimis pe ' + trimis + '. ' : '';
+  if (d.stare === 'deschis') {
+    text += 'Imaginea din email a fost cerută ' + (nr > 1
+      ? 'de ' + nr + ' ori' + (prima && ultima ? ': prima dată pe ' + prima + ', ultima dată pe ' + ultima : '')
+      : 'o dată' + (prima ? ', pe ' + prima : '')) + '. ';
+  } else if (d.stare === 'automat') {
+    text += 'Imaginea din email a fost cerută doar în primele 2 minute de după trimitere — probabil automat. ';
+  } else {
+    text += 'Imaginea din email nu a fost cerută până acum. ';
+  }
+  return text + 'Se știe doar că imaginea a fost cerută, nu de cine. Programele care nu încarcă imaginile nu lasă niciun semn, deci „nicio deschidere văzută” nu înseamnă că emailul n-a fost citit.';
+}
+function deschidereHtml(d, cuLamurire) {
+  const text = deschidereText(d);
+  if (!text) return '';
+  const c = DESCHIDERE_CULORI[d.stare];
+  return '<span style="display:inline-block;font-size:10px;font-weight:600;padding:2px 9px;border-radius:10px;background:' + c[0] +
+    ';color:' + c[1] + '">' + escHtml(text) + '</span>' +
+    (cuLamurire ? '<div style="font-size:10px;color:var(--text3);margin-top:4px;line-height:1.4">' + escHtml(deschidereLamurire(d)) + '</div>' : '');
 }
 
 // ─── FILTERING ─────────────────────────────────────────────
@@ -2478,34 +3114,18 @@ function renderStats() {
   });
   const generat = generatList.length;
 
-  // Luna curenta YYYY-MM
+  // Facturile lunii curente, numărate ca în Dashboard-ul de pe calculator
   const now = new Date();
-  const lunaCurenta = now.getFullYear() + '-' + String(now.getMonth()+1).padStart(2,'0');
-  const lunaAfisaj  = now.toLocaleDateString('ro-RO', {month:'long', year:'numeric'});
-
-  // Statistici facturi luna curenta
-  let facturiEmise = 0, facturiAchitate = 0, facturiNeemise = 0;
-  uats.forEach(u => {
-    (u._contracte || []).forEach(c => {
-      // Construieste toate facturile (ca in openUat)
-      const toateFacturile = {};
-      if (c.istorice) Object.entries(c.istorice).forEach(([luna, f]) => { toateFacturile[luna] = f; });
-      if (c.nr_factura || c.data_factura || c.status_factura) {
-        const lunaC = c.data_factura ? c.data_factura.substring(3,10).split('.').reverse().join('-') : null;
-        if (lunaC && !toateFacturile[lunaC]) {
-          toateFacturile[lunaC] = { nr_factura: c.nr_factura, data_factura: c.data_factura, status_factura: c.status_factura };
-        }
-      }
-      const f = toateFacturile[lunaCurenta];
-      if (f) {
-        if (f.status_factura === 'achitata') facturiAchitate++;
-        else if (f.status_factura === 'emisa' || f.nr_factura) facturiEmise++;
-      } else {
-        // Contract activ fara factura luna curenta
-        if (getField(u,'BeneficiarActiv') !== 'NU') facturiNeemise++;
-      }
-    });
+  const lunaCurenta = lunaZilei(now);
+  const lunaAfisaj  = lunaInCuvinte(lunaCurenta);
+  const fact = numaraFacturiLuna(uats, lunaCurenta, now, function(id) {
+    return stareLunaRegula(lunaCurenta, now, primaLunaRegula(id)).prea_devreme;
   });
+  // Ce e de facturat ACUM pe luna trecută, la primăriile care se facturează în
+  // luna următoare, pentru luna anterioară
+  const lunaTrecuta = lunaMutata(lunaCurenta, -1);
+  const subRegula = uats.filter(function(u) { const p = primaLunaRegula(idUat(u)); return !!p && p <= lunaTrecuta; });
+  const factTrecuta = subRegula.length ? numaraFacturiLuna(subRegula, lunaTrecuta, now) : null;
   document.getElementById('s-activ').textContent    = activ;
   document.getElementById('s-inactiv').textContent  = inactiv;
   document.getElementById('s-generat').textContent  = generat;
@@ -2566,24 +3186,44 @@ function renderStats() {
   // Afiseaza statistici luna curenta
   const lunaEl = document.getElementById('stats-luna');
   if (lunaEl) {
+    const nume = function(lista) { return lista.map(escHtml).join(', '); };
+    const rand = function(text) { return '<div style="font-size:11px;color:var(--text3);line-height:1.5;margin-top:6px">' + text + '</div>'; };
+    const neemise = fact.deEmis.concat(fact.expirate);
+    let subCifre = '';
+    if (neemise.length) {
+      subCifre += rand('<b style="color:var(--eroare)">De emis:</b> ' + nume(neemise) +
+        (fact.expirate.length ? ' · ' + fact.expirate.length + ' cu contractul expirat' : ''));
+    }
+    if (fact.lunaUrmatoare.length) {
+      subCifre += rand(fact.lunaUrmatoare.length + ' se facturează în ' + lunaInCuvinte(lunaMutata(lunaCurenta, 1)) +
+        ' — în luna următoare, pentru luna anterioară');
+    }
+    if (fact.stornate) subCifre += rand(fact.stornate + (fact.stornate === 1 ? ' factură stornată' : ' facturi stornate'));
+    if (factTrecuta) {
+      const ramase = Array.from(new Set(factTrecuta.deEmis.concat(factTrecuta.expirate))).sort();
+      if (ramase.length) {
+        subCifre += rand('<b style="color:var(--inactiv)">De facturat acum pe ' + lunaInCuvinte(lunaTrecuta) + ':</b> ' +
+          ramase.length + ' — ' + nume(ramase));
+      }
+    }
     lunaEl.innerHTML = `
       <div style="font-size:11px;font-weight:600;color:var(--text3);text-transform:uppercase;letter-spacing:0.8px;margin-bottom:10px">
         Facturi ${lunaAfisaj}
       </div>
       <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:4px">
         <div style="background:var(--activ-bg);border-radius:10px;padding:10px;text-align:center">
-          <div style="font-size:22px;font-weight:700;color:var(--activ)">${facturiAchitate}</div>
-          <div style="font-size:10px;color:var(--text3);margin-top:2px">Achitate</div>
+          <div style="font-size:22px;font-weight:700;color:var(--activ)">${fact.incasate}</div>
+          <div style="font-size:10px;color:var(--text3);margin-top:2px">Încasate</div>
         </div>
         <div style="background:var(--surface2);border-radius:10px;padding:10px;text-align:center">
-          <div style="font-size:22px;font-weight:700;color:var(--accent2)">${facturiEmise}</div>
-          <div style="font-size:10px;color:var(--text3);margin-top:2px">Emise</div>
+          <div style="font-size:22px;font-weight:700;color:var(--accent2)">${fact.neincasate}</div>
+          <div style="font-size:10px;color:var(--text3);margin-top:2px">Emise, neîncasate</div>
         </div>
         <div style="background:var(--eroare-bg,rgba(239,68,68,0.1));border-radius:10px;padding:10px;text-align:center">
-          <div style="font-size:22px;font-weight:700;color:var(--eroare)">${facturiNeemise}</div>
-          <div style="font-size:10px;color:var(--text3);margin-top:2px">Neemise</div>
+          <div style="font-size:22px;font-weight:700;color:var(--eroare)">${neemise.length}</div>
+          <div style="font-size:10px;color:var(--text3);margin-top:2px">De emis</div>
         </div>
-      </div>`;
+      </div>${subCifre}`;
   }
 
   // Liste UAT active/inactive
@@ -2724,66 +3364,9 @@ function openUat(id) {
     if (existing) existing.style.display = 'none';
   }
 
-  // Facturi - include luna curenta din campurile principale + istorice
-  // (si din contractele arhivate, ca in desktop — facturile raman vizibile dupa expirarea contractului)
-  let facturiHtml='';
-  [...contracte, ...contracteArhiva.map(c=>Object.assign({},c,{_arhivat:true}))].forEach(c=>{
-    const firma = (c.firma_id==='f1'?'Daily Business S.R.L.':'Daily Business Technology SRL')
-      + (c._arhivat?` · ${c.contract_nr||''} (arhivat)`:'');
-    const toateFacturile = {};
-    
-    // Adauga din istorice
-    if(c.istorice){
-      Object.entries(c.istorice).forEach(([luna,f])=>{ toateFacturile[luna]=f; });
-    }
-    
-    // Adauga luna curenta din campurile principale (daca nu e deja in istorice)
-    if(c.nr_factura || c.data_factura || c.status_factura){
-      const lunaC = c.data_factura ? c.data_factura.substring(3,10).split('.').reverse().join('-') : null;
-      if(lunaC && !toateFacturile[lunaC]){
-        toateFacturile[lunaC] = {
-          nr_factura: c.nr_factura,
-          data_factura: c.data_factura,
-          status_factura: c.status_factura,
-          fisier_factura: c.fisier_factura
-        };
-      }
-    }
-
-    if(Object.keys(toateFacturile).length===0) return;
-
-    // Determina culoare status
-    const statusColor = (s) => {
-      if(!s) return 'var(--text3)';
-      if(s==='achitata') return 'var(--activ)';
-      if(s==='emisa') return 'var(--accent2)';
-      if(s==='anulata') return 'var(--eroare)';
-      return 'var(--inactiv)';
-    };
-
-    facturiHtml += `<div style="font-size:10px;color:var(--text3);text-transform:uppercase;letter-spacing:0.8px;padding:8px 0 4px">${firma}</div>`;
-    
-    Object.entries(toateFacturile).sort((a,b)=>b[0].localeCompare(a[0])).forEach(([luna,f])=>{
-      const lunaNume = new Date(luna+'-01').toLocaleDateString('ro-RO',{month:'long',year:'numeric'});
-      const sbStatus = f.sb_status ? ` · SmartBill: ${f.sb_status}` : '';
-      const sbData = f.sb_data_verificare ? ` (${f.sb_data_verificare})` : '';
-      facturiHtml+=`<div class="factura-row" style="flex-direction:column;align-items:flex-start;gap:4px;padding:10px 0">
-        <div style="display:flex;justify-content:space-between;width:100%;align-items:center">
-          <div>
-            <div class="factura-nr">${f.nr_factura||'—'}</div>
-            <div class="factura-data">${lunaNume}${f.data_factura?' · '+f.data_factura:''}</div>
-          </div>
-          <span class="factura-status" style="background:${statusColor(f.status_factura)}1a;color:${statusColor(f.status_factura)}">${f.status_factura||'neemisă'}</span>
-        </div>
-        ${f.sb_status?`<div style="font-size:10px;color:var(--text3)">SmartBill: ${f.sb_status}${sbData}</div>`:''}
-        ${f.suma_incasata?`<div style="font-size:10px;color:var(--activ)">✓ Încasat: ${f.suma_incasata} Lei${f.data_incasare?' · '+f.data_incasare:''}</div>`:''}
-        ${(f.fisier_factura||f.fisier_extras)?`<div style="display:flex;gap:6px;margin-top:6px">
-          ${f.fisier_factura?`<button onclick="deschideFisier('${f.fisier_factura}')" style="flex:1;padding:6px;background:var(--accent);border:none;border-radius:8px;color:white;font-size:11px;font-weight:600;cursor:pointer">📄 Factură</button>`:''}
-          ${f.fisier_extras?`<button onclick="deschideFisier('${f.fisier_extras}')" style="flex:1;padding:6px;background:var(--surface3);border:none;border-radius:8px;color:var(--text2);font-size:11px;font-weight:600;cursor:pointer">🏦 Extras</button>`:''}
-        </div>`:''}
-      </div>`;
-    });
-  });
+  // Facturile primăriei: cele lunare (și de pe contractele arhivate) și facturile
+  // extra, cu starea lor, prin ce au fost încasate și ce a rămas de încasat
+  const facturiHtml = facturiHtmlUat(u);
 
   // Aplicatii
   let aplicatiiHtml=''; let total=0;
@@ -3295,6 +3878,7 @@ function renderCorespondenta(uatId) {
           <div style="flex:1;min-width:0">
             <div style="font-size:12px;font-weight:700;color:var(--text);line-height:1.3">${it.subiect||'(fără subiect)'}</div>
             <div style="font-size:10px;color:var(--text3);margin-top:3px">${dir==='trimis'?'Către: '+it.catre:'De la: '+it.de_la}</div>
+            ${deschidereText(it.deschidere) ? '<div style="margin-top:5px">' + deschidereHtml(it.deschidere) + '</div>' : ''}
           </div>
           <div style="text-align:right;flex-shrink:0">
             <div style="font-size:12px;color:${col};font-weight:700">${icon}</div>
@@ -3907,7 +4491,7 @@ function doCautare() {
       }
       window._cautareItems = items;
       el.innerHTML = items.map(function(item, ci) {
-        return '<div onclick="window._cautareItems[' + ci + '] && deschideFisier(window._cautareItems[' + ci + '].id)"'
+        return '<div onclick="window._cautareItems[' + ci + '] && deschideFisierDupaId(window._cautareItems[' + ci + '].id)"'
           + ' style="padding:10px 12px;border-bottom:1px solid var(--border);cursor:pointer">'
           + '<div style="font-size:13px;font-weight:600">' + (item.name||'') + '</div>'
           + '<div style="font-size:11px;color:var(--text3)">' + (item.uat||'') + ' · ' + (item.tip||'') + '</div>'
@@ -3919,7 +4503,7 @@ function doCautare() {
     });
 }
 
-function deschideFisier(id) {
+function deschideFisierDupaId(id) {
   if (!id) return;
   window.open('https://drive.google.com/file/d/' + id + '/view', '_blank');
 }
@@ -4132,6 +4716,7 @@ function renderGlobalMail(q, filter) {
     out += '</div>';
     if (i.localitate) out += '<div style="font-size:10px;color:var(--accent);margin-bottom:3px">' + i.localitate + '</div>';
     out += '<div style="font-size:11px;color:var(--text3)">' + (it.directie==='trimis'?'Către: '+(it.catre||''):'De la: '+(it.de_la||'')) + '</div>';
+    if (deschidereText(it.deschidere)) out += '<div style="margin-top:5px">' + deschidereHtml(it.deschidere) + '</div>';
     if (it.body_preview) out += '<div style="font-size:11px;color:var(--text2);margin-top:5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + it.body_preview.substring(0,100) + '</div>';
     out += '</div>';
   });
@@ -4154,7 +4739,8 @@ function openEmailModal(itemJson) {
   document.getElementById('eml-subiect').textContent = it.subiect || '(fără subiect)';
   var dir = (it.directie||'').toLowerCase() === 'trimis' ? '↑ Trimis' : '↓ Primit';
   var meta = [dir, it.de_la?'De la: '+it.de_la:'', it.catre?'Către: '+it.catre:'', (it.data||'').substring(0,16)].filter(Boolean).join(' · ');
-  document.getElementById('eml-meta').innerHTML = (i.localitate ? '<span style="font-weight:600;color:var(--accent)">' + i.localitate + '</span> · ' : '') + meta;
+  document.getElementById('eml-meta').innerHTML = (i.localitate ? '<span style="font-weight:600;color:var(--accent)">' + i.localitate + '</span> · ' : '') + meta +
+    (deschidereText(it.deschidere) ? '<div style="margin-top:6px">' + deschidereHtml(it.deschidere, true) + '</div>' : '');
 
   var atasEl = document.getElementById('eml-atasamente');
   window._modalAtasamente = atas;
@@ -4441,49 +5027,31 @@ function renderMentenanta() {
   if (!el) return;
   if (!uats.length) { el.innerHTML = '<div style="color:var(--text3);text-align:center;padding:40px">Nu există date</div>'; return; }
 
-  // Colecteaza contracte active cu valoare lunara
-  var rows = [];
-  var totalLunar = 0;
-  var perFirma = {};
-
-  uats.forEach(function(u) {
-    var loc = getField(u,'Localitate') || u.localitate || '';
-    var jud = getField(u,'CodJudet') || getField(u,'Judet') || u.judet || '';
-    var activ = getField(u,'BeneficiarActiv') !== 'NU';
-    (u._contracte || []).forEach(function(c) {
-      if (c.arhivat_la) return; // skip arhivate
-      var val = parseFloat((c.valoare_lunara||'').toString().replace(/[^0-9.]/g,'')) || 0;
-      if (!val) return;
-      var firmaId = c.firma_id || 'DLY';
-      var firmaNames = {'f1':'Daily Business S.R.L.','f2':'Daily Business Technology S.R.L.','DLY':'Daily Business S.R.L.'};
-      var firma = firmaNames[firmaId] || firmaId;
-      totalLunar += val;
-      perFirma[firma] = (perFirma[firma] || 0) + val;
-      rows.push({ loc:loc, jud:jud, val:val, firma:firma, id:u.id, activ:activ });
-    });
-  });
-
-  rows.sort(function(a,b) { return b.val - a.val; });
-
-  var fmt = function(n) { return n.toLocaleString('ro-RO',{minimumFractionDigits:0,maximumFractionDigits:0}) + ' Lei'; };
+  // Aceeași socoteală ca „Total mentenanță” de pe calculator (totalMentenantaLuna):
+  // doar primăriile active, contractele active în luna curentă, luna pe un singur
+  // contract al firmei
+  var luna = lunaZilei(new Date());
+  var t = totalMentenantaLuna(uats, luna);
+  var rows = t.randuri.slice().sort(function(a,b) { return b.val - a.val; });
+  var firme = Object.keys(t.peFirma).map(function(fid) { return [fid, t.peFirma[fid]]; })
+    .sort(function(a,b) { return b[1] - a[1]; });
 
   var out = '';
 
   // Card total
   out += '<div style="background:var(--accent);border-radius:14px;padding:20px;margin-bottom:16px;color:white">';
-  out += '<div style="font-size:12px;opacity:0.8;margin-bottom:4px">Total mentenanță lunară</div>';
-  out += '<div style="font-size:28px;font-weight:800">' + fmt(totalLunar) + '</div>';
-  out += '<div style="font-size:11px;opacity:0.7;margin-top:4px">' + rows.length + ' contracte active</div>';
+  out += '<div style="font-size:12px;opacity:0.8;margin-bottom:4px">Total mentenanță — ' + lunaInCuvinte(luna) + '</div>';
+  out += '<div style="font-size:28px;font-weight:800">' + fmtLei(t.total) + '</div>';
+  out += '<div style="font-size:11px;opacity:0.7;margin-top:4px">' + rows.length + ' contracte active în lună, la primăriile active</div>';
   out += '</div>';
 
   // Per firma
-  var firme = Object.entries(perFirma).sort(function(a,b){return b[1]-a[1];});
   if (firme.length > 1) {
     out += '<div style="display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap">';
     firme.forEach(function(f) {
       out += '<div style="flex:1;min-width:100px;background:var(--surface2);border-radius:10px;padding:12px;text-align:center">';
-      out += '<div style="font-size:11px;color:var(--text3);margin-bottom:4px">' + f[0] + '</div>';
-      out += '<div style="font-size:16px;font-weight:700;color:var(--accent)">' + fmt(f[1]) + '</div>';
+      out += '<div style="font-size:11px;color:var(--text3);margin-bottom:4px">' + escHtml(numeFirma(f[0])) + '</div>';
+      out += '<div style="font-size:16px;font-weight:700;color:var(--accent)">' + fmtLei(f[1]) + '</div>';
       out += '</div>';
     });
     out += '</div>';
@@ -4492,10 +5060,10 @@ function renderMentenanta() {
   // Lista UAT-uri
   out += '<div style="font-size:11px;color:var(--text3);font-weight:600;margin-bottom:8px">PRIMĂRII</div>';
   rows.forEach(function(r) {
-    out += '<div data-uid="' + (r.id||'') + '" onclick="openUatWithHistory(this.dataset.uid)" style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;background:var(--surface2);border-radius:10px;margin-bottom:6px;cursor:pointer">';
-    out += '<div><div style="font-size:13px;font-weight:600">' + r.loc + '</div>';
-    out += '<div style="font-size:10px;color:var(--text3)">' + r.jud + (r.activ?'':' · INACTIV') + '</div></div>';
-    out += '<div style="font-size:14px;font-weight:700;color:var(--accent)">' + fmt(r.val) + '</div>';
+    out += '<div data-uid="' + escHtml(r.id) + '" onclick="openUatWithHistory(this.dataset.uid)" style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;background:var(--surface2);border-radius:10px;margin-bottom:6px;cursor:pointer">';
+    out += '<div><div style="font-size:13px;font-weight:600">' + escHtml(r.loc) + '</div>';
+    out += '<div style="font-size:10px;color:var(--text3)">' + escHtml(r.jud) + (firme.length > 1 ? ' · ' + escHtml(numeFirma(r.firma)) : '') + '</div></div>';
+    out += '<div style="font-size:14px;font-weight:700;color:var(--accent)">' + fmtLei(r.val) + '</div>';
     out += '</div>';
   });
 

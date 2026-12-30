@@ -18,7 +18,7 @@ prin constanta `API_URL` din `index.html` (acțiuni: `uats`, `poza`,
 
 ## Structura repo-ului (mic, dar monolit)
 
-- `index.html` — TOATĂ aplicația (~4400 linii): CSS + HTML + un singur
+- `index.html` — TOATĂ aplicația (~5300 linii): CSS + HTML + un singur
   `<script>` cu tot JS-ul. Constante cheie: `APP_VERSION`, `CHANGELOG`,
   `API_URL`, `TAB_ORDER`. Caută cu grep înainte de a edita, citește țintit.
 - `sw.js` — service worker: network-first cu fallback pe cache; cache-uiește
@@ -130,5 +130,54 @@ pentru fluxul complet de update testează pe GitHub Pages).
   pe telefon cererile pleacă la fel ca înainte de v12.6. Teste: secțiunea 9 din
   `tests/check.js` (testul „Nicio cerere… pe lângă apiQ()" pică dacă cineva
   adaugă o cerere construită direct din `API_URL`).
+- **Facturile, după regulile aplicației de pe calculator** (v12.7). Până
+  atunci telefonul socotea „încasată” doar starea `achitata` (calculatorul
+  scrie `incasata`), nu știa de facturile extra și de facturarea în luna
+  următoare, iar „Total mentenanță” aduna toate contractele. Acum regulile stau
+  într-un singur bloc din `index.html`, între `// ─── FACTURI ȘI MENTENANȚĂ:
+  ACELEAȘI REGULI CA PE CALCULATOR` și `// ─── FILTERING`, și sunt OGLINDA
+  celor din `emiterepv-desktop` — se schimbă împreună:
+  - `stareFactura`, `sumeFactura`, `prinCeIncasata` = cele din `App.jsx`
+    (testul le compară pe aceleași cazuri când aplicația de pe calculator e
+    lângă acest folder);
+  - `facturaLunii` = `_get_factura_luna` (luna unei facturi e cheia din
+    `istorice`, nu data ei); `numaraFacturiLuna` + `contractePentruNumarare` +
+    `contractActivInLuna` = numărătoarea din Dashboard (activele + copiile din
+    arhivă care au facturi);
+  - `regulaLunii*`, `primaLunaRegula`, `stareLunaRegula` =
+    `facturare_decalata.py`. Regula vine cu lista de primării
+    (`facturare_luna_urmatoare`) și e ținută minte în
+    `localStorage['regula_lunii_cache']`; un răspuns fără ea (`null` = necitită,
+    absentă = server vechi) NU o șterge pe cea știută;
+  - `totalMentenantaLuna` = totalul din Prognoză: doar primăriile active, luna
+    pe un singur contract (`detinatoriLuna`: cel cu factura lunii, altfel cel
+    cu cele mai multe zile — `stapanLuna`), contractul următor din ziua
+    preluării (`contractVirtual`), valoarea lipsă luată din arhivă;
+  - `facturiHtmlUat` desenează fișa primăriei → Facturi (lunile, facturile
+    extra din `u._facturiExtra`, ce a rămas de încasat). `_facturiExtra ===
+    null` = serverul nu le-a putut citi acum (se spune, nu se ascunde).
+  - **Semnul de la Mail** (`deschidereHtml`, din `it.deschidere`): „deschis
+    (probabil) pe …”, „doar cerere automată (probabil)”, „nicio deschidere
+    văzută” — niciodată „citit” / „necitit” (nu se poate ști; testul o cere).
+  - Ce NU are telefonul: încasările fără factură alocate pe facturi (restul
+    unei facturi poate ieși mai mare decât pe calculator), ordinul de plată și
+    extrasul zilei, plafonul, notificările.
+  - „📄 Factură” / „🏦 Extras” caută fișierul după NUME în indexul de pe Drive
+    (`deschideFisier`); deschiderea după id se numește `deschideFisierDupaId`
+    (până la v12.6 cele două funcții aveau același nume, iar a doua o acoperea
+    pe prima). Dacă numele nu e în index, butonul spune că nu l-a găsit —
+    indexul îl face serverul (vezi CLAUDE.md din `emiterepv-appscript`).
+  - Tot ce vine din date intră în pagină prin `escHtml`; numele de fișier, prin
+    `data-f`. `tests/check.js` numără TOATE acoladele din script, și pe cele
+    din expresii regulate (de aceea `\x28` în `sumeFactura`).
+  - Teste: secțiunea 10 din `tests/check.js` (blocul e rulat pe bune, pe date
+    fictive).
 - Commit-uri mici, push la fiecare sesiune după commit-uri (push-ul E
   deploy-ul).
+
+## De făcut
+
+- Publicarea v12.7 (push pe `main`)
+  - făcută și testată local pe 30.12.2026; așteaptă aprobarea lui Damian. Întâi
+    se publică serverul (`emiterepv-appscript`), altfel facturile extra și
+    regula lunii lipsesc din răspuns
