@@ -177,7 +177,6 @@ pentru fluxul complet de update testează pe GitHub Pages).
 
 ## De făcut
 
-- Publicarea v12.7 (push pe `main`)
-  - făcută și testată local pe 30.12.2026; așteaptă aprobarea lui Damian. Întâi
-    se publică serverul (`emiterepv-appscript`), altfel facturile extra și
-    regula lunii lipsesc din răspuns
+- ~~Publicarea v12.7 (push pe `main`)~~ (făcută pe 30.12.2026)
+  - după server (`emiterepv-appscript`, versiunea 124): fără el, facturile
+    extra și regula lunii lipsesc din răspuns
