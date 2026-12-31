@@ -172,6 +172,39 @@ pentru fluxul complet de update testează pe GitHub Pages).
     din expresii regulate (de aceea `\x28` în `sumeFactura`).
   - Teste: secțiunea 10 din `tests/check.js` (blocul e rulat pe bune, pe date
     fictive).
+- **Lista și fila Utile, ca pe calculator** (v12.8). Blocul dintre
+  `// ─── LISTA DE PRIMĂRII: ACEEAȘI ORDINE CA PE CALCULATOR` și
+  `// ─── RENDER LIST` din `index.html`:
+  - **Ordinea listei**: până la v12.7 lista era așezată după cea mai devreme
+    încetare și lua mereu data contractului următor (`getContractExpiry`) — o
+    primărie cu contractul expirat, dar cu urmașul trecut, cădea la mijlocul
+    listei, deși pe calculator e prima. Acum `cardPrelungitPana` și
+    `cardCheieOrdine` sunt OGLINDA celor din `App.jsx` (`emiterepv-desktop`),
+    cuvânt cu cuvânt — se schimbă împreună: cea mai târzie încetare dintre
+    contracte, altfel data din tabel; cardul „prelungit → …” (cel mult 60 de
+    zile până la capăt, neexpirat, toate contractele din ziua aceea cu urmaș)
+    coboară la data urmașului; fără nicio dată, la coadă; la aceeași dată rămâne
+    ordinea din tabel. O primărie inactivă nu are contracte de card
+    (`contracteDeCard`), ca pe calculator. Cardul arată data după care e așezat
+    (`dataDeCard`) și „prelungit → …”. `filteredUats` așază cu
+    `ordoneazaCaPeCalculator`; `getContractExpiry` a rămas doar la listele din
+    Statistici.
+  - **Fila Utile**: serverul pune pe fiecare primărie `u._utile` = `{note,
+    note_total, colaboratori}` (scris de aplicația de pe calculator, vezi
+    CLAUDE.md din `emiterepv-appscript`). `utileColaboratoriHtml` desenează
+    cardul colaboratorului, sus în filă (ce are de făcut acolo, orele din
+    ultimele 12 luni, ultimele cereri), iar `utileNoteHtml` secțiunea „Note din
+    convorbiri și emailuri”, după notițe. Sunt DOAR de citit: „Caută acum”,
+    scoaterea unei note și „Arată tot” rămân pe calculator. `_utile === null`
+    = serverul nu le-a putut citi acum (se spune); câmp absent = nu se arată
+    nimic. Starea venită cu lista (`utile`: când a fost scris fișierul, dacă
+    scrierea automată e pornită) e ținută minte în
+    `localStorage['utile_stare_cache']`; un răspuns fără ea nu o șterge.
+    `utOre` / `utLuna` / `utLei` / `utProcent` / `utZi` scriu cifrele ca pe
+    calculator. Tot textul intră în pagină prin `escHtml`.
+  - Teste: secțiunea 11 din `tests/check.js` (blocul e rulat pe bune, pe date
+    fictive; compară cu `App.jsx` când aplicația de pe calculator e lângă acest
+    folder).
 - Commit-uri mici, push la fiecare sesiune după commit-uri (push-ul E
   deploy-ul).
 
@@ -180,3 +213,7 @@ pentru fluxul complet de update testează pe GitHub Pages).
 - ~~Publicarea v12.7 (push pe `main`)~~ (făcută pe 30.12.2026)
   - după server (`emiterepv-appscript`, versiunea 124): fără el, facturile
     extra și regula lunii lipsesc din răspuns
+- Publicarea v12.8 (push pe `main`)
+  - se aprobă de fiecare dată; după server (`emiterepv-appscript`, versiunea
+    125) — fără el lista e deja în ordinea de pe calculator, dar fila Utile
+    rămâne fără cardul colaboratorului și fără notele automate

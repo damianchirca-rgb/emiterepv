@@ -861,10 +861,20 @@
 <script>
 
 // ─── CONFIG ────────────────────────────────────────────────
-const APP_VERSION = 'v12.7';
+const APP_VERSION = 'v12.8';
 const APP_NAME    = 'Mentenanță';
 
 const CHANGELOG = [
+  {
+    version: 'v12.8',
+    data: '31.12.2026',
+    titlu: 'Lista și fila Utile, ca pe calculator',
+    items: [
+      'Lista de primării e în aceeași ordine ca pe calculator: sus, contractele expirate și cele care expiră; cele prelungite coboară la data noului contract',
+      'Fișa primăriei → Utile arată cardul colaboratorului: ce are de făcut acolo, cât a lucrat în ultimele 12 luni și ultimele cereri',
+      'Fișa primăriei → Utile arată „Note din convorbiri și emailuri”, cele trecute singure de aplicația de pe calculator (doar de citit)'
+    ]
+  },
   {
     version: 'v12.7',
     data: '30.12.2026',
@@ -2168,6 +2178,7 @@ async function syncData() {
     // Facturarea în luna următoare vine odată cu lista; dacă serverul nu a putut-o
     // citi acum (null), rămâne cea știută de telefon
     regulaLuniiPune(data.facturare_luna_urmatoare);
+    utileStarePune(data.utile);
     // Salvează offline
     localStorage.setItem('uats_cache', JSON.stringify(uats));
     localStorage.setItem('uats_ts', new Date().toISOString());
@@ -2922,6 +2933,81 @@ function getContractExpiry(u) {
   return earliest;
 }
 
+// ─── LISTA DE PRIMĂRII: ACEEAȘI ORDINE CA PE CALCULATOR (v12.8) ─────
+// `cardPrelungitPana` și `cardCheieOrdine` sunt OGLINDA celor din App.jsx
+// (emiterepv-desktop) — se schimbă împreună; testul le compară pe aceleași
+// cazuri când aplicația de pe calculator e lângă acest folder.
+// Până la v12.7 telefonul așeza lista după CEA MAI DEVREME încetare și lua
+// mereu data contractului următor: primăria cu contractul expirat, dar cu
+// urmașul trecut, cădea la mijlocul listei (pe calculator e prima), iar cea cu
+// două contracte urca după contractul care se termină primul.
+
+// Cardul primăriei: contractul de pe card se apropie de capăt (cel mult 60 de
+// zile, încă neexpirat) și TOATE contractele care se termină în ziua aceea au
+// deja urmașul trecut → data până la care e prelungit; altfel null. Unul deja
+// expirat rămâne „expirat".
+function cardPrelungitPana(cAct, dataExp, acum) {
+  const zi = t => String(t||'').split(' ')[0];
+  const p = zi(dataExp).split('.');
+  if (p.length !== 3) return null;
+  const z = Math.round((new Date(p[2]+'-'+p[1]+'-'+p[0]) - (acum || new Date())) / 86400000);
+  if (!(z >= 0 && z <= 60)) return null;
+  const laCapat = (cAct||[]).filter(c => c.data_incetare && zi(c.data_incetare) === zi(dataExp));
+  if (!laCapat.length || !laCapat.every(c => c.urmator)) return null;
+  return zi(laCapat[0].urmator.data_incetare);
+}
+
+// După ce dată se așază cardul în listă (cele mai apropiate de încetare sus):
+// cea mai târzie încetare dintre contracte, altfel data din tabel; cardul
+// „prelungit → …" coboară la data urmașului; fără nicio dată, la coadă.
+function cardCheieOrdine(cAct, dataExcel, acum) {
+  const toTs = (s) => {
+    const p = String(s||'').split(' ')[0].split('.');
+    if (p.length !== 3) return NaN;
+    return new Date(parseInt(p[2]), parseInt(p[1])-1, parseInt(p[0])).getTime();
+  };
+  let max = -Infinity, dataMax = '';
+  (cAct||[]).forEach(ct => {
+    const ts = toTs(ct.data_incetare);
+    if (!isNaN(ts) && ts > max) { max = ts; dataMax = ct.data_incetare; }
+  });
+  if (max > -Infinity) {
+    const prelungitPana = cardPrelungitPana(cAct, dataMax, acum);
+    if (prelungitPana === null) return max;
+    const tsUrmas = toTs(prelungitPana);
+    return isNaN(tsUrmas) ? Infinity : Math.max(tsUrmas, max);
+  }
+  const tsExcel = toTs(dataExcel);
+  return isNaN(tsExcel) ? Infinity : tsExcel;
+}
+
+// Contractele după care se judecă un card. Pe calculator lista primește
+// contracte doar pentru primăriile active: cardul uneia inactive ia data din
+// tabel.
+function contracteDeCard(u) {
+  if (getField(u,'BeneficiarActiv') === 'NU') return [];
+  return (Array.isArray(u._contracte) ? u._contracte : []).filter(eObiect);
+}
+
+// Data de pe card: cea mai târzie încetare dintre contracte, altfel cea din tabel.
+function dataDeCard(u) {
+  const toD = s => { const p = String(s||'').split(' ')[0].split('.'); return p.length === 3 ? new Date(p[2]+'-'+p[1]+'-'+p[0]) : new Date(0); };
+  let ceaMaiTarzie = null;
+  contracteDeCard(u).forEach(function(c) {
+    if (!c.data_incetare) return;
+    if (!ceaMaiTarzie || toD(c.data_incetare) > toD(ceaMaiTarzie)) ceaMaiTarzie = c.data_incetare;
+  });
+  return String(ceaMaiTarzie || getField(u,'DataIncetareContract') || '').split(' ')[0];
+}
+
+// Lista, în ordinea de pe calculator. La aceeași dată rămâne ordinea din tabel
+// (sortarea e stabilă), ca acolo.
+function ordoneazaCaPeCalculator(lista, acum) {
+  return lista.map(function(u) {
+    return { u: u, k: cardCheieOrdine(contracteDeCard(u), getField(u,'DataIncetareContract'), acum) };
+  }).sort(function(a, b) { return a.k === b.k ? 0 : a.k - b.k; }).map(function(x) { return x.u; });
+}
+
 function filteredUats() {
   let res = uats;
   const q = norm(currentSearch);
@@ -2939,18 +3025,131 @@ function filteredUats() {
   else if (currentFilter === 'urgenta') res = res.filter(u => { const d=getDaysUntil(getField(u,'DataUrmatorContact')); return d!==null && d<30; });
   else if (['TL','CT','CL','GR','PH'].includes(currentFilter)) res = res.filter(u => getField(u,'CodJudet') === currentFilter);
 
-  // Sorteaza dupa data expirare contract (cea mai apropiata prima)
-  // UAT-urile fara contract expira merg la sfarsit
-  res = res.slice().sort(function(a, b) {
-    const da = getContractExpiry(a);
-    const db = getContractExpiry(b);
-    if (da && db) return da - db;
-    if (da) return -1; // a are data, b nu -> a primul
-    if (db) return 1;  // b are data, a nu -> b primul
-    return (getField(a,'Localitate')||'').localeCompare(getField(b,'Localitate')||'');
-  });
+  // Aceeași ordine ca în lista de pe calculator (vezi `cardCheieOrdine`)
+  return ordoneazaCaPeCalculator(res);
+}
 
-  return res;
+// ─── FILA UTILE: CARDUL COLABORATORULUI ȘI NOTELE DIN CONVORBIRI ȘI EMAILURI (v12.8) ───
+// Pe calculator, fișa primăriei → Utile are și cardul colaboratorului (ce are
+// de făcut la primăria aceea și cât a lucrat acolo) și lista „Note din
+// convorbiri și emailuri". Aplicația de pe calculator le socotește și le scrie
+// într-un fișier (`utile_telefon.py` din emiterepv-desktop); serverul le pune
+// pe fiecare primărie, în `u._utile` = {note, note_total, colaboratori}:
+//   câmp absent = serverul sau aplicația de pe calculator nu le trimit încă
+//                 (nu se arată nimic);
+//   null        = există, dar nu s-au putut citi acum (se spune, nu se ascunde).
+// Aici sunt DOAR DE CITIT: „Caută acum", scoaterea unei note, „pune data asta"
+// și „Arată tot" rămân pe calculator. Tot textul intră în pagină prin escHtml.
+// `utOre`, `utLuna`, `utLei`, `utProcent`, `utZi` scriu cifrele ca pe
+// calculator (`colabOre`, `colabLuna`, `pontajLei`, `pontajProcent`, `pontajZi`
+// din App.jsx).
+const UT_LUNI = ['ianuarie','februarie','martie','aprilie','mai','iunie','iulie','august','septembrie','octombrie','noiembrie','decembrie'];
+let utileStare = null;      // {actualizat_la, note_active}, cum a venit cu lista
+
+function utOre(n) {
+  const v = Number(n || 0);
+  return v.toLocaleString('ro-RO', { maximumFractionDigits: 2 }) + (v === 1 ? ' oră' : ' ore');
+}
+function utLuna(k) { const p = String(k || '').split('-'); return (UT_LUNI[parseInt(p[1]) - 1] || '') + ' ' + p[0]; }
+function utLei(n) { return Math.round(n || 0).toLocaleString('ro-RO') + ' lei'; }
+function utProcent(v) { return (v * 100).toLocaleString('ro-RO', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + '%'; }
+function utZi(iso) { const p = String(iso || '').slice(0, 10).split('-'); return p.length === 3 ? p[2] + '.' + p[1] + '.' + p[0] : ''; }
+
+// Starea venită cu lista se ține minte pe telefon (și fără semnal). Un răspuns
+// fără ea (server mai vechi) sau cu null (necitită acum) o lasă pe cea știută.
+function utileStarePune(v) {
+  if (!eObiect(v)) return;
+  utileStare = { actualizat_la: String(v.actualizat_la || ''), note_active: v.note_active !== false };
+  try { localStorage.setItem('utile_stare_cache', JSON.stringify(utileStare)); } catch (e) {}
+}
+function utileStareIa() {
+  if (utileStare === null) {
+    let tinuta = null;
+    try { tinuta = JSON.parse(localStorage.getItem('utile_stare_cache') || 'null'); } catch (e) {}
+    utileStare = eObiect(tinuta) ? tinuta : {};
+  }
+  return utileStare;
+}
+
+// Cardul colaboratorului (pe calculator: `ColaboratoriUat`). '' = nimic de arătat.
+function utileColaboratoriHtml(u) {
+  const ut = u ? u._utile : null;
+  const l = (eObiect(ut) && Array.isArray(ut.colaboratori)) ? ut.colaboratori.filter(eObiect) : [];
+  if (!l.length) return '';
+  return '<div style="border:1px solid var(--border);border-radius:10px;padding:10px 14px;margin-bottom:14px;background:var(--surface2)">'
+    + l.map(function(c, i) {
+        const p = eObiect(c.pontaj) ? c.pontaj : null;
+        const sarcini = (Array.isArray(c.sarcini) ? c.sarcini : []).filter(eObiect);
+        let h = '<div style="font-size:13px;color:var(--text);line-height:1.5' + (i ? ';margin-top:10px;padding-top:10px;border-top:1px solid var(--border)' : '') + '">'
+          + '<b>🤝 ' + escHtml(c.nume || '') + '</b>'
+          + (sarcini.length ? ' — de făcut aici:' : p ? '' : ' se ocupă de primăria aceasta');
+        sarcini.forEach(function(s) {
+          h += '<div style="font-size:12px;color:var(--text3);margin-top:3px;padding-left:18px">• ' + escHtml(s.titlu || '')
+            + (s.stare === 'in_lucru' ? ' (în lucru)' : '') + (s.termen ? ' — până la ' + escHtml(s.termen) : '') + '</div>';
+        });
+        if (p) {
+          const cereri = Number(p.cereri) || 0;
+          const areVenit = Number(p.venit) > 0 && typeof p.cost_din_venit === 'number';
+          h += '<div style="margin-top:4px"><b>' + escHtml(utOre(p.ore)) + '</b> în ultimele 12 luni ('
+            + escHtml(utLuna(p.de_la)) + ' – ' + escHtml(utLuna(p.pana_la)) + '), la ' + cereri + (cereri === 1 ? ' cerere' : ' cereri')
+            + ' · te-a costat <b>' + escHtml(utLei(p.cost)) + '</b>'
+            + (areVenit ? ' — ' + escHtml(utProcent(p.cost_din_venit)) + ' din ce plătește primăria (' + escHtml(utLei(p.venit)) + ' pe an)' : '')
+            + '</div>';
+          const ultimele = (Array.isArray(p.ultimele) ? p.ultimele : []).filter(eObiect);
+          if (ultimele.length) {
+            h += '<div style="font-size:12px;color:var(--text3);margin-top:6px">Ultimele cereri:</div>';
+            ultimele.forEach(function(r) {
+              h += '<div style="display:flex;gap:10px;font-size:12px;color:var(--text3);margin-top:3px">'
+                + '<span style="width:70px;flex-shrink:0">' + escHtml(utZi(r.data)) + '</span>'
+                + '<span style="flex:1;min-width:0">' + escHtml(r.task || r.nume || '') + '</span>'
+                + '<span style="flex-shrink:0">' + (r.ore ? escHtml(utOre(r.ore)) : 'fără durată') + '</span></div>';
+            });
+            h += '<div style="font-size:11px;color:var(--text3);margin-top:6px">Tot ce a lucrat aici se vede în aplicația de pe calculator.</div>';
+          }
+        }
+        return h + '</div>';
+      }).join('')
+    + '</div>';
+}
+
+// „Note din convorbiri și emailuri" (pe calculator: `NoteAutomate`), doar de citit.
+function utileNoteHtml(u) {
+  if (!u || u._utile === undefined) return '';
+  const cap = '<div class="detail-section"><h3>🤖 Note din convorbiri și emailuri</h3>';
+  if (!eObiect(u._utile)) {
+    return cap + '<div style="font-size:12px;color:var(--inactiv)">Nu s-au putut citi acum de pe server — apasă pe actualizare.</div></div>';
+  }
+  const note = (Array.isArray(u._utile.note) ? u._utile.note : []).filter(eObiect);
+  const total = Number(u._utile.note_total) || note.length;
+  let h = cap + '<div style="font-size:11px;color:var(--text3);line-height:1.45;margin-bottom:6px">'
+    + (utileStareIa().note_active === false
+        ? 'Scrierea automată e oprită în aplicația de pe calculator. '
+        : 'Trecute singure de aplicația de pe calculator, după fiecare convorbire transcrisă și fiecare email. ')
+    + 'Aici sunt doar de citit; transcrierea poate greși.</div>';
+  if (!note.length) return h + '<div style="font-size:12px;color:var(--text3)">Nimic scris încă pentru această primărie.</div></div>';
+  note.forEach(function(x) {
+    const sursa = x.sursa === 'email' ? (x.directie === 'trimis' ? '✉↗ email trimis de tine' : '✉ email primit') : '📞 convorbire';
+    const anulata = x.stare_nota === 'anulata';
+    h += '<div style="padding:8px 0;border-top:1px solid var(--border)">'
+      + '<div style="font-size:11px;color:var(--text3)">' + escHtml(String(x.data_ref || '') + (x.ora ? ' ' + x.ora : '')) + ' · ' + sursa
+      + (x.titlu ? ' · ' + escHtml(x.titlu) : '') + '</div>';
+    if (x.nota) {
+      h += '<div style="font-size:13px;color:var(--text);margin-top:2px;line-height:1.45' + (anulata ? ';text-decoration:line-through;opacity:0.6' : '') + '">'
+        + escHtml(x.nota) + '</div>';
+    }
+    if (x.data_contact && ['scrisa', 'propusa', 'aceeasi'].includes(x.stare_data)) {
+      h += '<div style="font-size:12px;margin-top:3px;color:var(--inactiv)">📅 '
+        + (x.stare_data === 'propusa' ? 'Propunere de următor contact: ' : 'Următor contact: ') + escHtml(x.data_contact)
+        + (x.mentiune ? ' — ' + escHtml(x.mentiune) : '') + (x.temei ? ' (din: „' + escHtml(x.temei) + '”)' : '') + '</div>';
+    }
+    if (anulata) h += '<div style="font-size:11px;color:var(--text3);margin-top:3px">anulată</div>';
+    else if (x.stare_nota === 'nescrisa') h += '<div style="font-size:11px;color:var(--inactiv);margin-top:3px">nota nu a mai încăput în câmp</div>';
+    h += '</div>';
+  });
+  if (total > note.length) {
+    h += '<div style="font-size:11px;color:var(--text3);padding-top:8px;border-top:1px solid var(--border)">Cele mai noi ' + note.length + ' din ' + total + '. Restul se văd în aplicația de pe calculator.</div>';
+  }
+  return h + '</div>';
 }
 
 // ─── RENDER LIST ───────────────────────────────────────────
@@ -2975,11 +3174,15 @@ function renderList() {
 
     const poza = u._poza || null;
     const aplicatii = u._aplicatii || [];
-    const dataExpirare = getField(u,'DataIncetareContract');
+    // Data de pe card e cea după care e așezat în listă (ca pe calculator);
+    // contractul care se apropie de capăt și are urmașul trecut: „prelungit → …"
+    const dataExpirare = dataDeCard(u);
+    const prelungitPana = cardPrelungitPana(contracteDeCard(u), dataExpirare);
     const daysExp = getDaysUntil(dataExpirare);
-    const expColor = daysExp !== null && daysExp < 60 ? 'var(--eroare)' : daysExp !== null && daysExp < 180 ? 'var(--inactiv)' : 'var(--text3)';
+    const expColor = prelungitPana !== null ? 'var(--activ)' : daysExp !== null && daysExp < 60 ? 'var(--eroare)' : daysExp !== null && daysExp < 180 ? 'var(--inactiv)' : 'var(--text3)';
     const expDisplay = dataExpirare ? String(dataExpirare).substring(0,10) : null;
-    const expLabel = daysExp === null ? '' : daysExp < 0 ? ` · expirat` : daysExp === 0 ? ' · AZI' : ` · ${daysExp}z`;
+    const expLabel = prelungitPana !== null ? ' · prelungit → ' + prelungitPana
+      : daysExp === null ? '' : daysExp < 0 ? ` · expirat` : daysExp === 0 ? ' · AZI' : ` · ${daysExp}z`;
     const urgCls = contact && days!==null ? (days<0?'urgenta':days<=14?'aproape':'ok-contact') : '';
 
     // Email - mai multe adrese separate
@@ -3025,7 +3228,7 @@ function renderList() {
             ${contact ? `<span style="font-size:11px;color:${days!==null&&days<0?'var(--eroare)':days!==null&&days<=14?'var(--inactiv)':'var(--text3)'}">📅 ${String(contact).substring(0,10)}${dayLabel}</span>` : ''}
           </div>
           <div style="display:flex;flex-direction:column;align-items:flex-end;gap:2px">
-            ${expDisplay?`<span style="font-size:10px;color:${expColor};font-family:'JetBrains Mono',monospace">📋 ${expDisplay}${expLabel}</span>`:''}
+            ${expDisplay?`<span style="font-size:10px;color:${expColor};font-family:'JetBrains Mono',monospace">📋 ${escHtml(expDisplay + expLabel)}</span>`:''}
           </div>
         </div>
       </div>
@@ -3533,6 +3736,7 @@ function openUat(id) {
     </div>
 
     <div id="tab-utile" class="tab-content">
+      ${utileColaboratoriHtml(u)}
       <div class="detail-section">
         <h3>📅 Data următor contact</h3>
         <input class="contact-input" id="ci-${id}" type="text" placeholder="ZZ.LL.AAAA" value="${escHtml(contact)}">
@@ -3551,6 +3755,7 @@ function openUat(id) {
         <button class="save-btn" id="sn-${id}" onclick="doSaveNote('${id}')">💾 Salvează notița</button>
       </div>
       <div id="note-asteptare-${id}" style="display:${u._noteInAsteptare?'block':'none'};font-size:12px;color:var(--text3);padding:8px 10px;background:var(--surface2);border-radius:6px;margin-bottom:14px">⏳ Salvat pe telefon. Ajunge în aplicația de pe calculator în câteva minute, cât e pornită.</div>
+      ${utileNoteHtml(u)}
       <div class="detail-section">
         <h3>📎 Fișiere atașate</h3>
         <div id="fisiere-utile-${id}" style="color:var(--text3);font-size:13px">Se încarcă…</div>

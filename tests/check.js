@@ -306,6 +306,7 @@ async function testeReincercare() {
   testeContractUrmator();
   await testeCheieAcces();
   testeFacturi();
+  testeListaSiUtile();
 }
 
 // ─── 8. CONTRACTE PRELUNGITE (v12.5) ─────────────────────────
@@ -797,6 +798,227 @@ function testeFacturi() {
     for (const fn of ['renderCorespondenta', 'renderGlobalMail', 'openEmailModal']) {
       assert(corpFunctie(fn).includes('deschidereHtml(it.deschidere'), fn + ' nu arată semnul');
     }
+  });
+}
+
+// ─── 11. LISTA ȘI FILA UTILE, CA PE CALCULATOR (v12.8) ───────
+// Lista de primării stă în ordinea de pe calculator, iar fișa primăriei → Utile
+// arată cardul colaboratorului și notele din convorbiri și emailuri. Blocul din
+// index.html e rulat aici pe bune, pe date fictive.
+const REGULI_LISTA = ['cardPrelungitPana', 'cardCheieOrdine', 'contracteDeCard', 'dataDeCard', 'ordoneazaCaPeCalculator',
+  'utOre', 'utLuna', 'utLei', 'utProcent', 'utZi', 'utileStarePune', 'utileStareIa', 'utileColaboratoriHtml', 'utileNoteHtml'];
+
+function reguliLista(tinut) {
+  const a = js.indexOf('// ─── LISTA DE PRIMĂRII: ACEEAȘI ORDINE CA PE CALCULATOR'), b = js.indexOf('// ─── RENDER LIST');
+  assert(a > 0 && b > a, 'blocul listei și al filei Utile (până la „RENDER LIST”) lipsește');
+  const eObiect = (js.match(/function eObiect\(x\) \{[^\n]*\}/) || [])[0];
+  assert(eObiect, 'eObiect lipsește');
+  const ls = {
+    date: Object.assign({}, tinut || {}),
+    getItem(k) { return Object.prototype.hasOwnProperty.call(this.date, k) ? this.date[k] : null; },
+    setItem(k, v) { this.date[k] = String(v); }
+  };
+  const api = new Function('localStorage', corpFunctie('getField') + '\n' + corpFunctie('escHtml') + '\n' + eObiect + '\n' +
+    js.slice(a, b) + '\nreturn { ' + REGULI_LISTA.join(', ') + ' };')(ls);
+  api.ls = ls;
+  return api;
+}
+
+function testeListaSiUtile() {
+  console.log('\n📋 11. Lista de primării și fila Utile, ca pe calculator');
+  const egal = (a, b, ce) => assert(JSON.stringify(a) === JSON.stringify(b), `${ce}: ${JSON.stringify(a)} în loc de ${JSON.stringify(b)}`);
+  const ACUM = new Date(2099, 11, 20, 2, 0, 0);           // „azi” pentru probe: 20.12.2099
+  const URMAS = { contract_nr: 'ACT ADITIONAL NR. 5', data_incepere: '31.12.2099', data_incetare: '31.12.2100 00:00', valoare_lunara: '700' };
+  const primarie = (id, contracte, date) => Object.assign({ ID: id, Localitate: 'Testville ' + id, BeneficiarActiv: 'DA', _contracte: contracte }, date);
+  // ce primește regula: [contractele active, data din tabel]
+  const CAZURI = [
+    [[{ data_incetare: '17.12.2099', urmator: Object.assign({}, URMAS, { data_incetare: '17.12.2100' }) }], '17.12.2099'],   // expirat, cu urmaș
+    [[{ data_incetare: '31.12.2099' }], '31.12.2099'],                                    // expiră, fără urmaș
+    [[{ data_incetare: '31.12.2099 00:00', urmator: URMAS }], '31.12.2099'],              // prelungit
+    [[{ data_incetare: '06.02.2100' }, { data_incetare: '14.07.2100' }], '06.02.2100'],   // două contracte
+    [[{ data_incetare: '31.12.2099', urmator: URMAS }, { data_incetare: '31.12.2099' }], ''],   // doar unul prelungit
+    [[{ data_incetare: '31.12.2099', urmator: URMAS }, { data_incetare: '30.06.2099' }], ''],
+    [[{ data_incetare: '31.12.2099', urmator: { contract_nr: 'X' } }], ''],               // urmaș fără dată
+    [[{ data_incetare: '30.06.2100', urmator: URMAS }], ''],                              // peste 60 de zile
+    [[{ data_incetare: '18.02.2100', urmator: URMAS }], ''],                              // exact 60 de zile
+    [[{ data_incetare: '19.02.2100', urmator: URMAS }], ''],                              // 61 de zile
+    [[{ data_incetare: '20.12.2099', urmator: URMAS }], ''],                              // chiar azi
+    [[{ data_incetare: 'gresit' }, {}], '15.01.2099'],
+    [[], '15.01.2099'], [[], ''], [[], 'gresit'], [null, null], [undefined, '01.02.2100 00:00']
+  ];
+
+  test('Locul cardului: cea mai târzie încetare; „prelungit” coboară la data urmașului; fără dată, la coadă', () => {
+    const r = reguliLista();
+    const zi = (z, l, a) => new Date(a, l - 1, z).getTime();
+    egal(CAZURI.map(([c, d]) => r.cardCheieOrdine(c, d, ACUM)).map(k => k === Infinity ? 'coada' : k), [
+      zi(17, 12, 2099), zi(31, 12, 2099), zi(31, 12, 2100), zi(14, 7, 2100), zi(31, 12, 2099), zi(31, 12, 2100), 'coada',
+      zi(30, 6, 2100), zi(31, 12, 2100), zi(19, 2, 2100), zi(31, 12, 2100), zi(15, 1, 2099),
+      zi(15, 1, 2099), 'coada', 'coada', 'coada', zi(1, 2, 2100)
+    ], 'cheile de ordine');
+    // eticheta „prelungit → …”, judecată pe încetarea primului contract ('' = urmaș fără dată)
+    egal(CAZURI.map(([c]) => r.cardPrelungitPana(c, c && c[0] ? c[0].data_incetare : '', ACUM)),
+      [null, null, '31.12.2100', null, null, '31.12.2100', '', null, '31.12.2100', null, '31.12.2100', null, null, null, null, null, null],
+      'cardPrelungitPana');
+  });
+
+  test('Aceleași răspunsuri ca lista de pe calculator (când aplicația e lângă acest folder)', () => {
+    const cale = '../pv_app_fixed/pv_app_fixed/react-ui/src/App.jsx';
+    if (!fs.existsSync(cale)) { console.log('     (aplicația de pe calculator nu e lângă acest folder — comparația e sărită)'); return; }
+    const sursa = fs.readFileSync(cale, 'utf8').replace(/\r\n/g, '\n');
+    const bucata = (inceput, sfarsit) => {
+      const a = sursa.indexOf(inceput);
+      assert(a >= 0, 'nu mai găsesc în App.jsx: ' + inceput);
+      const b = sursa.indexOf(sfarsit, a);
+      return sursa.slice(a, b + sfarsit.length);
+    };
+    const calc = new Function([
+      bucata('function cardPrelungitPana(', '\n}\n'), bucata('function cardCheieOrdine(', '\n}\n'),
+      bucata('const COLAB_LUNI = ', '\n'), bucata('function colabOre(', '\n}\n'), bucata('function colabLuna(', '\n'),
+      bucata('const pontajLei = ', '\n'), bucata('const pontajProcent = ', '\n'), bucata('const pontajZi = ', '\n')
+    ].join('\n') + '\nreturn { cardPrelungitPana, cardCheieOrdine, colabOre, colabLuna, pontajLei, pontajProcent, pontajZi };')();
+    const r = reguliLista();
+    for (const [c, d] of CAZURI) {
+      assert(Object.is(r.cardCheieOrdine(c, d, ACUM), calc.cardCheieOrdine(c, d, ACUM)), `cardCheieOrdine(${JSON.stringify([c, d])}) diferă de calculator`);
+      const capat = c && c[0] ? c[0].data_incetare : d;
+      assert(r.cardPrelungitPana(c, capat, ACUM) === calc.cardPrelungitPana(c, capat, ACUM), `cardPrelungitPana(${JSON.stringify([c, capat])}) diferă de calculator`);
+    }
+    for (const n of [0, 1, 1.5, 10, 1175, 0.25, null, undefined, '2']) assert(r.utOre(n) === calc.colabOre(n), `utOre(${n}) diferă de calculator`);
+    for (const k of ['2099-01', '2098-12', '2099-5', '', null, 'gresit']) assert(r.utLuna(k) === calc.colabLuna(k), `utLuna(${k}) diferă de calculator`);
+    for (const n of [0, 600, 6000, 499596, 1234.5, null]) assert(r.utLei(n) === calc.pontajLei(n), `utLei(${n}) diferă de calculator`);
+    for (const v of [0, 0.1, 0.305, 1, 1.2345]) assert(r.utProcent(v) === calc.pontajProcent(v), `utProcent(${v}) diferă de calculator`);
+    for (const z of ['2099-04-12', '2099-04-12T10:00:00', '', null, 'gresit']) assert(r.utZi(z) === calc.pontajZi(z), `utZi(${z}) diferă de calculator`);
+  });
+
+  test('Lista: expiratul cu urmaș rămâne sus, prelungitul coboară, inactiva ia data din tabel, la aceeași dată rămâne ordinea din tabel', () => {
+    const r = reguliLista();
+    const lista = [
+      primarie(6, [], {}),                                                                          // fără nicio dată
+      primarie(3, [{ data_incetare: '31.12.2099', urmator: URMAS }], { DataIncetareContract: '31.12.2099' }),   // prelungit
+      primarie(7, [], { DataIncetareContract: '31.12.2099' }),                                      // doar data din tabel
+      primarie(2, [{ data_incetare: '31.12.2099' }], { DataIncetareContract: '31.12.2099' }),
+      primarie(1, [{ data_incetare: '17.12.2099', urmator: Object.assign({}, URMAS, { data_incetare: '17.12.2100' }) }], { DataIncetareContract: '17.12.2099' }),
+      primarie(5, [{ data_incetare: '01.01.2101' }], { BeneficiarActiv: 'NU', DataIncetareContract: '15.01.2099' }),
+      primarie(4, [{ data_incetare: '06.02.2100' }, { data_incetare: '14.07.2100' }], { DataIncetareContract: '06.02.2100' }),
+      primarie(8, 'nu e lista', {})
+    ];
+    egal(r.ordoneazaCaPeCalculator(lista, ACUM).map(u => u.ID), [5, 1, 7, 2, 4, 3, 6, 8], 'ordinea');
+    egal(lista.map(u => u.ID), [6, 3, 7, 2, 1, 5, 4, 8], 'lista primită nu trebuia schimbată');
+    egal(lista.map(u => r.dataDeCard(u)), ['', '31.12.2099', '31.12.2099', '31.12.2099', '17.12.2099', '15.01.2099', '14.07.2100', ''], 'data de pe card');
+    egal(lista.map(u => r.cardPrelungitPana(r.contracteDeCard(u), r.dataDeCard(u), ACUM)), [null, '31.12.2100', null, null, null, null, null, null], 'eticheta „prelungit”');
+    egal(r.contracteDeCard(lista[5]), [], 'primăria inactivă nu are contracte de card');
+    egal(r.contracteDeCard({ _contracte: [null, 'text', { data_incetare: '01.01.2100' }] }), [{ data_incetare: '01.01.2100' }], 'contracte de neînțeles');
+  });
+
+  test('Lista și cardul folosesc regula de pe calculator, cu textul trecut prin escHtml', () => {
+    const f = corpFunctie('filteredUats');
+    assert(f.includes('return ordoneazaCaPeCalculator(res);'), 'lista nu e așezată cu ordoneazaCaPeCalculator');
+    assert(!f.includes('getContractExpiry'), 'lista mai e așezată după regula veche (cea mai devreme încetare)');
+    const c = corpFunctie('renderList');
+    assert(c.includes('const dataExpirare = dataDeCard(u);'), 'cardul nu arată data după care e așezat');
+    assert(c.includes('cardPrelungitPana(contracteDeCard(u), dataExpirare)'), 'cardul nu știe de „prelungit”');
+    assert(c.includes('escHtml(expDisplay + expLabel)'), 'data de pe card nu trece prin escHtml');
+    for (const fn of REGULI_LISTA) {
+      assert((js.match(new RegExp('function\\s+' + fn + '\\s*\\(', 'g')) || []).length === 1, fn + ' trebuie definită o singură dată');
+    }
+  });
+
+  const COLABORATORI = [
+    { nume: 'Ion <Probă>', sarcini: [{ titlu: 'Actualizare <registru>', stare: 'in_lucru', termen: '31.05.2099' }, { titlu: 'Fără termen', stare: 'de_facut' }],
+      pontaj: { ore: 10, cereri: 3, cost: 600, venit: 6000, cost_din_venit: 0.1, de_la: '2098-05', pana_la: '2099-04',
+        ultimele: [{ data: '2099-04-12', task: 'adeverințe & <acte>', ore: 1.5 }, { data: '2099-04-02', nume: 'Testville', ore: 0 }] } },
+    { nume: 'Ana', sarcini: [] }
+  ];
+
+  test('Utile: cardul colaboratorului spune ce spune și calculatorul', () => {
+    const r = reguliLista();
+    const h = r.utileColaboratoriHtml({ _utile: { note: [], note_total: 0, colaboratori: COLABORATORI } });
+    for (const bucata of [
+      '<b>🤝 Ion &lt;Probă&gt;</b> — de făcut aici:',
+      '• Actualizare &lt;registru&gt; (în lucru) — până la 31.05.2099', '• Fără termen</div>',
+      '<b>10 ore</b> în ultimele 12 luni (mai 2098 – aprilie 2099), la 3 cereri · te-a costat <b>600 lei</b> — 10,0% din ce plătește primăria (6.000 lei pe an)',
+      'Ultimele cereri:', '12.04.2099', 'adeverințe &amp; &lt;acte&gt;', '1,5 ore', '02.04.2099', 'Testville', 'fără durată',
+      '<b>🤝 Ana</b> se ocupă de primăria aceasta'
+    ]) assert(h.includes(bucata), 'lipsește din card: ' + bucata);
+    assert(!h.includes('<Probă>') && !h.includes('<registru>') && !h.includes('<acte>'), 'text din date ajuns nefiltrat în pagină');
+    assert(!/<button|onclick/i.test(h), 'cardul e doar de citit');
+    // o cerere, o oră, fără venit
+    const unul = r.utileColaboratoriHtml({ _utile: { colaboratori: [{ nume: 'Ion', sarcini: [],
+      pontaj: { ore: 1, cereri: 1, cost: 60, de_la: '2098-05', pana_la: '2099-04', ultimele: [] } }] } });
+    assert(unul.includes('<b>1 oră</b> în ultimele 12 luni') && unul.includes('la 1 cerere · te-a costat <b>60 lei</b></div>'), 'singularul: ' + unul);
+    assert(!unul.includes('din ce plătește') && !unul.includes('Ultimele cereri') && !unul.includes('se ocupă'), 'fără venit și fără cereri nu se arată rândurile lor');
+    for (const fara of [{}, { _utile: null }, { _utile: 'text' }, { _utile: {} }, { _utile: { colaboratori: [] } }, { _utile: { colaboratori: 'text' } },
+      { _utile: { colaboratori: [null, 'x', 7] } }, null, undefined]) {
+      assert(r.utileColaboratoriHtml(fara) === '', 'fără colaboratori nu se arată nimic: ' + JSON.stringify(fara));
+    }
+  });
+
+  const NOTE = [
+    { data_ref: '20.05.2099', ora: '09:51', sursa: 'apel', titlu: 'Convorbire <de probă>', nota: 'A cerut <b>oferta</b> & termenul', stare_nota: 'scrisa',
+      data_contact: '25.05.2099', stare_data: 'scrisa', mentiune: 'de sunat', temei: 'vorbim <luni>' },
+    { data_ref: '19.05.2099', sursa: 'email', directie: 'trimis', titlu: 'Re: probă', nota: 'Am trimis actul', stare_nota: 'anulata' },
+    { data_ref: '18.05.2099', ora: '15:53', sursa: 'email', directie: 'primit', nota: 'Au primit actul', stare_nota: 'scrisa',
+      data_contact: '01.06.2099', stare_data: 'propusa' },
+    { data_ref: '17.05.2099', sursa: 'email', nota: 'Prea lungă', stare_nota: 'nescrisa', data_contact: '02.06.2099', stare_data: 'respinsa' }
+  ];
+
+  test('Utile: notele din convorbiri și emailuri, doar de citit, ca pe calculator', () => {
+    const r = reguliLista();
+    const h = r.utileNoteHtml({ _utile: { note: NOTE, note_total: 20, colaboratori: [] } });
+    for (const bucata of [
+      '<h3>🤖 Note din convorbiri și emailuri</h3>', 'Trecute singure de aplicația de pe calculator',
+      '20.05.2099 09:51 · 📞 convorbire · Convorbire &lt;de probă&gt;', 'A cerut &lt;b&gt;oferta&lt;/b&gt; &amp; termenul',
+      '📅 Următor contact: 25.05.2099 — de sunat (din: „vorbim &lt;luni&gt;”)',
+      '19.05.2099 · ✉↗ email trimis de tine · Re: probă', '>anulată</div>',
+      '18.05.2099 15:53 · ✉ email primit</div>', '📅 Propunere de următor contact: 01.06.2099</div>',
+      '17.05.2099 · ✉ email primit</div>', 'nota nu a mai încăput în câmp',
+      'Cele mai noi 4 din 20. Restul se văd în aplicația de pe calculator.'
+    ]) assert(h.includes(bucata), 'lipsește din note: ' + bucata);
+    assert(!h.includes('<b>oferta') && !h.includes('<de probă>') && !h.includes('<luni>'), 'text din note ajuns nefiltrat în pagină');
+    assert(h.split('line-through').length === 2, 'doar nota anulată e tăiată');
+    assert(!h.includes('02.06.2099'), 'o dată respinsă nu se arată');
+    assert(!/<button|onclick|<input|<textarea/i.test(h), 'notele sunt doar de citit pe telefon');
+    // toate încap: fără rândul „cele mai noi”
+    assert(!r.utileNoteHtml({ _utile: { note: NOTE, note_total: 4 } }).includes('Cele mai noi'), 'rândul „cele mai noi” apare degeaba');
+  });
+
+  test('Utile: „nu s-au putut citi” nu e „nu există”; server vechi = nimic', () => {
+    const r = reguliLista();
+    for (const fara of [{}, null, undefined, { ID: 7 }]) assert(r.utileNoteHtml(fara) === '', 'câmp absent = secțiunea nu apare: ' + JSON.stringify(fara));
+    for (const necitit of [{ _utile: null }, { _utile: 'text' }, { _utile: [] }]) {
+      const h = r.utileNoteHtml(necitit);
+      assert(h.includes('Nu s-au putut citi acum de pe server') && !h.includes('Nimic scris'), 'necitit: ' + h);
+    }
+    for (const gol of [{ _utile: { note: [], note_total: 0, colaboratori: [] } }, { _utile: {} }, { _utile: { note: 'text' } }, { _utile: { note: [null, 5] } }]) {
+      const h = r.utileNoteHtml(gol);
+      assert(h.includes('Nimic scris încă pentru această primărie.') && !h.includes('Nu s-au putut citi'), 'fără note: ' + h);
+    }
+  });
+
+  test('Utile: starea venită cu lista e ținută minte; un răspuns fără ea nu o șterge', () => {
+    const r = reguliLista();
+    egal(r.utileStareIa(), {}, 'la început nu se știe nimic');
+    assert(r.utileNoteHtml({ _utile: { note: [] } }).includes('Trecute singure'), 'fără stare, textul obișnuit');
+    r.utileStarePune({ actualizat_la: '20.05.2099 10:00:00', note_active: false });
+    egal(JSON.parse(r.ls.date.utile_stare_cache), { actualizat_la: '20.05.2099 10:00:00', note_active: false }, 'ținută minte');
+    assert(r.utileNoteHtml({ _utile: { note: [] } }).includes('Scrierea automată e oprită în aplicația de pe calculator.'), 'scrierea oprită nu e spusă');
+    for (const fara of [null, undefined, 'text', []]) r.utileStarePune(fara);
+    egal(r.utileStareIa().note_active, false, 'un răspuns fără stare a șters-o pe cea știută');
+    // telefon repornit, fără semnal: starea vine din ce ținea minte
+    const repornit = reguliLista({ utile_stare_cache: r.ls.date.utile_stare_cache });
+    egal(repornit.utileStareIa().note_active, false, 'după repornire');
+    assert(reguliLista({ utile_stare_cache: '{ pe jumatate' }).utileNoteHtml({ _utile: { note: [] } }).includes('Trecute singure'), 'stare ținută stricată');
+    r.utileStarePune({ actualizat_la: '21.05.2099 10:00:00' });
+    egal(r.utileStareIa().note_active, true, 'pornită la loc');
+  });
+
+  test('Fișa primăriei → Utile: cardul sus, notele automate după notițe; starea vine cu lista', () => {
+    const c = corpFunctie('openUat');
+    const iCard = c.indexOf('${utileColaboratoriHtml(u)}'), iContact = c.indexOf('<h3>📅 Data următor contact</h3>');
+    const iAsteptare = c.indexOf('id="note-asteptare-${id}"'), iNote = c.indexOf('${utileNoteHtml(u)}'), iFisiere = c.indexOf('<h3>📎 Fișiere atașate</h3>');
+    assert(iCard > 0 && iContact > iCard, 'cardul colaboratorului nu e sus în fila Utile');
+    assert(iAsteptare > iContact && iNote > iAsteptare && iFisiere > iNote, 'notele automate nu stau între notițe și fișiere');
+    assert(c.indexOf('id="tab-utile"') < iCard, 'cardul nu e în fila Utile');
+    assert(corpFunctie('syncData').includes('utileStarePune(data.utile);'), 'syncData nu ține minte starea filei Utile');
   });
 }
 
