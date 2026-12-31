@@ -213,7 +213,8 @@ pentru fluxul complet de update testează pe GitHub Pages).
 - ~~Publicarea v12.7 (push pe `main`)~~ (făcută pe 30.12.2026)
   - după server (`emiterepv-appscript`, versiunea 124): fără el, facturile
     extra și regula lunii lipsesc din răspuns
-- Publicarea v12.8 (push pe `main`)
-  - se aprobă de fiecare dată; după server (`emiterepv-appscript`, versiunea
-    125) — fără el lista e deja în ordinea de pe calculator, dar fila Utile
-    rămâne fără cardul colaboratorului și fără notele automate
+- ~~Publicarea v12.8 (push pe `main`)~~ (făcută pe 31.12.2026)
+  - după server (`emiterepv-appscript`, versiunea 125) — fără el lista e deja
+    în ordinea de pe calculator, dar fila Utile rămâne fără cardul
+    colaboratorului și fără notele automate
+- De văzut pe telefon v12.8: lista în ordinea de pe calculator și fila Utile (cardul colaboratorului, notele automate)
